@@ -6,6 +6,8 @@ usa calefacción (borne 1), ventilador (3), compresor (4), L (5) y N 240 V (7).
 **Rev C (2026-10-21, en revisión, la candidata):** como la Rev B, pero con conector FPC
 para la DWIN 4" sin carcasa (cristal blanco), NodeMCU Amica, sensor SHT40 por I²C y caja v10.
 Ver [REV_C.md](REV_C.md).
+La Rev C incorpora una [interfaz web servida por el NodeMCU](firmware/thermostat_rev_b/WEB_UI.md)
+para controlar consigna, modos, ventilador y encendido desde móvil u ordenador.
 
 **Rev B (2026-10-21, alternativa):** placa de 84 × 84 mm con los tres relés,
 borne de 230 V, NodeMCU sobre zócalos y pantalla DWIN 4" táctil; firmware

@@ -31,6 +31,7 @@
 #include <SoftwareSerial.h>
 #include <stdlib.h>
 #include <WiFiClient.h>
+#include "web_ui.h"
 
 #ifndef USE_DHT22
 #define USE_DHT22 0
@@ -218,6 +219,8 @@ void setup() {
   }
 
   server.on("/", handleRoot);
+  server.on("/api/status", HTTP_GET, handleStatus);
+  server.on("/api/mode", HTTP_POST, setMode);
   server.onNotFound(handleNotFound);
   server.on("/temp", HTTP_GET, getTemp);
   server.on("/hot", HTTP_GET, forceHot);
@@ -247,12 +250,13 @@ boolean readControlOff(void) {
 void loop() {
   controlOff = readControlOff();
   pollDisplay();
+  // Seguir midiendo en OFF: la pantalla y la web muestran lecturas actuales.
+  sensorAvailable = updateFilteredSensor();
 
   if (controlOff) {
     clearForcedModes();
     allOutputsOffImmediate();
   } else {
-    sensorAvailable = updateFilteredSensor();
     if (!sensorAvailable) {
       // Sin una medida valida del ultimo minuto, el unico fallback seguro es apagar.
       allOutputsOffImmediate();
@@ -535,6 +539,16 @@ void forceCold()
 void forceFan()
 {
   if (!remoteControlAllowed()) return;
+  if (server.arg("fan") == "auto") {
+    fanForcedOn = false;
+    fanForcedOff = false;
+    server.send(200, "text/plain", "Ventilador en automatico");
+    return;
+  }
+  if (!server.hasArg("fan") || (server.arg("fan") != "true" && server.arg("fan") != "false")) {
+    server.send(400, "text/plain", "Usa fan=true, fan=false o fan=auto");
+    return;
+  }
   boolean requestedOn = server.arg(String("fan")).equals("true");
   if (requestedOn && !activationConfirmed()) return;
   if (requestedOn && !activationSensorAvailable()) return;
@@ -571,6 +585,23 @@ void setPower()
   setPowerOn(server.arg("on").equals("true"));
   server.send(200, "text/plain", String("Termostato ") + (powerOn ? "encendido" : "apagado"));
 #endif
+}
+
+void setMode()
+{
+  String mode = server.arg("mode");
+  if (mode == "auto") {
+    clearForcedModes();
+    server.send(200, "text/plain", "Modo automatico");
+    return;
+  }
+  if (mode != "heat" && mode != "cool" && mode != "fan") {
+    server.send(400, "text/plain", "Usa mode=auto, heat, cool o fan");
+    return;
+  }
+  if (!remoteControlAllowed() || !activationConfirmed() || !activationSensorAvailable()) return;
+  handleKey(mode == "heat" ? KEY_MODE_HEAT : mode == "cool" ? KEY_MODE_COOL : KEY_MODE_FAN);
+  server.send(200, "text/plain", "Modo solicitado");
 }
 
 void clearForcedModes(void) {
@@ -863,21 +894,52 @@ void updateDate(void) {
 }
 
 void handleRoot() {
-  String html = "<!DOCTYPE html>\r\n<html>\r\n\t<head><meta name='viewport' content='width=device-width, initial-scale=1.0'/><meta charset='utf-8'><style>body {font-size:140%;} #main {display: table; margin: auto;  padding: 0 10px 0 10px; } h2 {text-align:center; }</style><title>Aire Acondicionado</title></head>";
-  html += "<body><div id='main'><p>Aire fijado a : ";
-  html += String(temp);
-  html += "C</p><p>Temperatura actual : ";
-  html += String(t);
-  html += "C</p><p>Humedad actual : ";
-  html += String(h);
-  html += "%</p><p>Salidas : ";
-  html += compressorOn ? "COMP " : "";
-  html += heatingOn ? "CALOR " : "";
-  html += fanOn ? "VENT" : "";
-  html += "</p><p>Hora actual : ";
-  html += date;
-  html += "</p></body></html>";
-  server.send(200, "text/html", html);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send_P(200, PSTR("text/html; charset=utf-8"), THERMOSTAT_WEB_UI);
+}
+
+void handleStatus() {
+  double roomTemperature = 0.0;
+  double roomHumidity = 0.0;
+  const boolean sensorOk = recentSensorAverage(roomTemperature, roomHumidity);
+  const boolean powerIsOn = !readControlOff();
+  const char *mode = "auto";
+  if (heatingForcedOn) mode = "heat";
+  else if (compressorForcedOn) mode = "cool";
+  else if (fanForcedOn && heatingForcedOff && compressorForcedOff) mode = "fan";
+  const unsigned long elapsed = millis() - lastThermalChangeMs;
+  const unsigned long waitSeconds = elapsed >= THERMAL_CHANGE_MS ? 0 :
+      (THERMAL_CHANGE_MS - elapsed + 999UL) / 1000UL;
+
+  String json;
+  json.reserve(400);
+  json += F("{\"power_on\":");
+  json += powerIsOn ? "true" : "false";
+  json += F(",\"sensor_ok\":");
+  json += sensorOk ? "true" : "false";
+  json += F(",\"room_temp\":");
+  json += sensorOk ? String(roomTemperature, 1) : String("null");
+  json += F(",\"humidity\":");
+  json += sensorOk ? String(roomHumidity, 1) : String("null");
+  json += F(",\"setpoint\":");
+  json += String(temp, 1);
+  json += F(",\"mode\":\"");
+  json += mode;
+  json += F("\",\"fan_forced\":");
+  json += fanForcedOn ? "true" : "false";
+  json += F(",\"wait_seconds\":");
+  json += String(waitSeconds);
+  json += F(",\"clock\":\"");
+  json += date;
+  json += F("\",\"outputs\":{\"compressor\":");
+  json += compressorOn ? "true" : "false";
+  json += F(",\"heating\":");
+  json += heatingOn ? "true" : "false";
+  json += F(",\"fan\":");
+  json += fanOn ? "true" : "false";
+  json += F("}}");
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json; charset=utf-8", json);
 }
 
 void handleNotFound() {

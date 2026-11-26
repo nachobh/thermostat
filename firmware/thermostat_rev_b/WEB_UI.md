@@ -1,0 +1,53 @@
+# Interfaz web del termostato
+
+La página `/` la sirve el propio NodeMCU desde `web_ui.h` (flash/PROGMEM). No
+necesita SPIFFS, CDN ni un segundo servidor. Se adapta a móvil y escritorio y
+actualiza el estado cada tres segundos.
+
+## Controles
+
+- Consigna: botones ±0,5 °C y entrada de 15–30 °C.
+- Encendido y apagado del termostato.
+- Modos automático, calor forzado, frío forzado y solo ventilación. Calor, frío
+  y ventilación manual requieren confirmación en la interfaz y `confirm=true`
+  en la API. El compresor y la calefacción siguen sujetos al antiarranque.
+- Ventilador manual activado o devuelto a control automático sin modificar el
+  modo térmico.
+- Lecturas de temperatura, humedad, hora, espera anticiclo y salidas reales.
+
+Las órdenes de la interfaz usan los endpoints existentes `/temp`, `/power` y
+`/fan`, más `POST /api/mode`. Los endpoints antiguos `/hot`, `/cold`, `/heating`,
+`/compressor` y `/auto` siguen disponibles.
+
+## Estado JSON
+
+`GET /api/status` devuelve, por ejemplo:
+
+```json
+{
+  "power_on": true,
+  "sensor_ok": true,
+  "room_temp": 23.8,
+  "humidity": 54.1,
+  "setpoint": 21.0,
+  "mode": "auto",
+  "fan_forced": false,
+  "wait_seconds": 0,
+  "clock": "2026-11-26 16:18:25",
+  "outputs": {"compressor": false, "heating": false, "fan": false}
+}
+```
+
+Cuando no hay lectura reciente, `sensor_ok` es `false` y `room_temp` y
+`humidity` son `null`. `mode` indica la **orden solicitada**, mientras que
+`outputs` indica el estado real de los relés; durante el antiarranque pueden
+diferir. `wait_seconds` indica el tiempo restante hasta poder activar una
+carga térmica.
+
+`POST /api/mode` acepta formulario `mode=auto|heat|cool|fan`. Los tres modos
+forzados requieren además `confirm=true` y una lectura reciente del sensor.
+`GET /fan?fan=auto` devuelve el ventilador a su control automático. Los
+endpoints de control anteriores siguen aceptando sus parámetros originales.
+
+La web y la API no tienen autenticación: usarlas solo en una red local de
+confianza, sin publicar el puerto 80 en Internet.
