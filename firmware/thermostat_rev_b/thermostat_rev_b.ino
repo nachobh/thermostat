@@ -30,6 +30,8 @@
 #include <RTClib.h>
 #include <SoftwareSerial.h>
 #include <stdlib.h>
+#include <time.h>
+#include <TZ.h>
 #include <WiFiClient.h>
 #include "web_ui.h"
 
@@ -77,6 +79,9 @@ constexpr unsigned long SENSOR_WINDOW_MS = 60000UL;
 constexpr unsigned long WIFI_CONNECT_TIMEOUT_MS = 15000UL;
 constexpr unsigned long DISPLAY_REFRESH_MS = 500UL;
 constexpr unsigned long SETPOINT_SAVE_DELAY_MS = 10000UL;  // limita escrituras en flash
+constexpr unsigned long RTC_NTP_WRITE_MS = 3600000UL;
+constexpr unsigned long RTC_NTP_RETRY_MS = 30000UL;
+constexpr time_t MIN_VALID_UNIX_TIME = 1704067200;  // 2024-01-01 UTC
 constexpr double SENSOR_OUTLIER_C = 2.0;
 constexpr double CONTROL_HYSTERESIS_C = 0.5;
 constexpr double DEFAULT_SETPOINT_C = 21.0;
@@ -136,11 +141,16 @@ boolean controlOff = true;
 boolean powerOn = true;            // encendido por software (Rev C); se guarda en flash
 boolean sensorAvailable = false;
 boolean rtcAvailable = false;
+boolean rtcClockValid = false;
+boolean clockAvailable = false;
+boolean rtcSyncedFromNtp = false;
+boolean rtcNtpAttempted = false;
 boolean mdnsAvailable = false;
 unsigned long lastThermalChangeMs = 0;
 unsigned long lastSensorReadMs = 0;
 unsigned long lastWifiAttemptMs = 0;
 unsigned long lastDisplayMs = 0;
+unsigned long lastRtcNtpWriteMs = 0;
 unsigned long setpointChangedMs = 0;
 boolean setpointDirty = false;
 
@@ -197,6 +207,9 @@ void setup() {
   startRtc();
 
   WiFi.mode(WIFI_STA);
+  // NTP mantiene UTC en el sistema y en el DS3231; TZ sólo afecta a la
+  // presentación local (incluido el cambio CET/CEST).
+  configTime(TZ_Europe_Madrid, "pool.ntp.org", "time.google.com");
   unsigned long wifiStarted = millis();
   if (strlen(ssid) > 0) {
     WiFi.begin(ssid, password);
@@ -286,6 +299,7 @@ void loop() {
     }
   }
 
+  maintainClock();
   updateDate();
   saveSetpointIfStable();
   if (millis() - lastDisplayMs >= DISPLAY_REFRESH_MS) {
@@ -344,7 +358,7 @@ void refreshDisplay(void) {
   dwinWriteWord(VP_STATUS, (int16_t)status);
   dwinWriteWord(VP_MODE, (int16_t)mode);
   dwinWriteWord(VP_WAIT_S, (int16_t)waitSeconds);
-  if (rtcAvailable) {
+  if (clockAvailable) {
     dwinWriteWord(VP_HOUR, rightNow.hour());
     dwinWriteWord(VP_MINUTE, rightNow.minute());
   }
@@ -668,6 +682,16 @@ void startOta(void) {
   ArduinoOTA.begin();
 }
 
+boolean validRtcDate(const DateTime &value) {
+  // Comprobar rangos antes de isValid(): un mes corrupto podría hacer que la
+  // librería indexase fuera de la tabla de días por mes.
+  return value.year() >= 2024 && value.year() <= 2099 &&
+         value.month() >= 1 && value.month() <= 12 &&
+         value.day() >= 1 && value.day() <= 31 &&
+         value.hour() < 24 && value.minute() < 60 &&
+         value.second() < 60 && value.isValid();
+}
+
 void startRtc(void) {
   if (!rtc.begin()) {
     Serial.println(F("RTC unavailable; using millis() for control timing"));
@@ -676,9 +700,29 @@ void startRtc(void) {
   }
 
   rtcAvailable = true;
-  if (rtc.lostPower()) {
-    rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
+  DateTime candidate = rtc.now();
+  rtcClockValid = !rtc.lostPower() && validRtcDate(candidate);
+  if (!rtcClockValid) {
+    Serial.println(F("RTC time invalid; waiting for NTP instead of showing a false date"));
   }
+}
+
+void maintainClock(void) {
+  if (!rtcAvailable || WiFi.status() != WL_CONNECTED) return;
+  time_t utc = time(nullptr);
+  if (utc < MIN_VALID_UNIX_TIME) return;
+  if (rtcNtpAttempted && millis() - lastRtcNtpWriteMs <
+      (rtcSyncedFromNtp ? RTC_NTP_WRITE_MS : RTC_NTP_RETRY_MS)) return;
+  rtcNtpAttempted = true;
+  lastRtcNtpWriteMs = millis();
+  rtc.adjust(DateTime(static_cast<uint32_t>(utc)));
+  DateTime written = rtc.now();
+  boolean writtenValid = validRtcDate(written);
+  int64_t drift = writtenValid ? static_cast<int64_t>(written.unixtime()) - static_cast<int64_t>(utc) : 9999;
+  rtcClockValid = writtenValid && drift >= -2 && drift <= 2;
+  rtcSyncedFromNtp = rtcClockValid;
+  Serial.println(rtcClockValid ? F("RTC synchronized from NTP (UTC)") :
+                                  F("RTC write verification failed; retrying later"));
 }
 
 void maintainWifi(void) {
@@ -886,13 +930,31 @@ void setFanOff(void) {
 // ---------------------------------------------------------------------------
 
 void updateDate(void) {
-  if (!rtcAvailable) {
-    date = "UP ";
-    date += String(millis() / 1000UL);
-    date += "s";
+  time_t utc = time(nullptr);
+  if (utc < MIN_VALID_UNIX_TIME && rtcAvailable && rtcClockValid) {
+    DateTime candidate = rtc.now();
+    if (validRtcDate(candidate)) {
+      utc = static_cast<time_t>(candidate.unixtime());
+    } else {
+      rtcClockValid = false;
+      Serial.println(F("RTC became invalid; hiding its date"));
+    }
+  }
+  clockAvailable = utc >= MIN_VALID_UNIX_TIME;
+  if (!clockAvailable) {
+    if (rtcAvailable) {
+      date = "HORA SIN SINCRONIZAR";
+    } else {
+      date = "UP ";
+      date += String(millis() / 1000UL);
+      date += "s";
+    }
     return;
   }
-  rightNow = rtc.now();
+  struct tm local;
+  localtime_r(&utc, &local);
+  rightNow = DateTime(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday,
+                      local.tm_hour, local.tm_min, local.tm_sec);
   char buffer[32];
   snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d", rightNow.year(), rightNow.month(),
            rightNow.day(), rightNow.hour(), rightNow.minute(), rightNow.second());
