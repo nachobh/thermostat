@@ -261,7 +261,7 @@ void setup() {
   Serial.println("OTA disabled: define OTA_PASSWORD in Secrets.h to enable it");
 #endif
 
-  // Conserva la espera de 300 s tras cada arranque antes de energizar una carga termica.
+  // Conserva la espera de 300 s tras cada arranque antes de energizar las salidas.
   lastThermalChangeMs = millis();
 }
 
@@ -273,8 +273,14 @@ boolean readControlOff(void) {
 #endif
 }
 
-void loop() {
+void updateControlState(void) {
+  const boolean wasOff = controlOff;
   controlOff = readControlOff();
+  if (wasOff && !controlOff) lastThermalChangeMs = millis();
+}
+
+void loop() {
+  updateControlState();
   pollDisplay();
   // Seguir midiendo en OFF: la pantalla y la web muestran lecturas actuales.
   sensorAvailable = updateFilteredSensor();
@@ -439,6 +445,7 @@ void pollDisplay(void) {
 
 void setPowerOn(boolean on) {
   powerOn = on;
+  updateControlState();
   if (!on) {
     clearForcedModes();
     allOutputsOffImmediate();
@@ -786,7 +793,7 @@ void maintainWifi(void) {
 boolean remoteControlAllowed(void) {
   // Leer el interruptor también dentro del handler: una petición HTTP no debe
   // basarse únicamente en el estado cacheado al comienzo de loop().
-  controlOff = readControlOff();
+  updateControlState();
   if (!controlOff) return true;
   server.send(409, "text/plain", "Termostato apagado: orden rechazada");
   return false;
@@ -909,10 +916,13 @@ void allOutputsOffImmediate(void) {
 }
 
 void setCompressorOn(void) {
+  if (heatingOn) {
+    setHeatingOff();
+    return;
+  }
   if (compressorOn || !thermalChangeAllowed()) return;
-  digitalWrite(HEATING_PIN, LOW);
+  setFanOn();
   digitalWrite(COMPRESSOR_PIN, HIGH);
-  heatingOn = false;
   compressorOn = true;
   lastThermalChangeMs = millis();
 }
@@ -926,10 +936,13 @@ void setCompressorOff(void) {
 }
 
 void setHeatingOn(void) {
+  if (compressorOn) {
+    setCompressorOff();
+    return;
+  }
   if (heatingOn || !thermalChangeAllowed()) return;
-  digitalWrite(COMPRESSOR_PIN, LOW);
+  setFanOn();
   digitalWrite(HEATING_PIN, HIGH);
-  compressorOn = false;
   heatingOn = true;
   lastThermalChangeMs = millis();
 }
@@ -952,6 +965,7 @@ void setThermalOff(void) {
 }
 
 void setFanOn(void) {
+  if (fanOn || !thermalChangeAllowed()) return;
   digitalWrite(FAN_PIN, HIGH);
   fanOn = true;
 }
