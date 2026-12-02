@@ -12,11 +12,33 @@ o siguientes pasos **sin la conversación original**. Actualizado: **2026-11-25*
   defecto (`esp8266:esp8266:nodemcuv2`). La escritura terminó con
   `Hash of data verified`; el monitor serie a 115200 muestra el firmware
   ejecutándose y avisando de que **falta SHT40**, esperado sin sensor conectado.
-- Esta carga no incluye `Secrets.h` ni credenciales Wi-Fi: la operación es local
-  y OTA no está disponible hasta configurar Wi-Fi y volver a flashear.
+- Segunda carga, 2026-11-25: `Secrets.h` local se movió a la carpeta del sketch,
+  se recompiló Rev C y se grabó con verificación de hash. El NodeMCU se conectó
+  a la Wi-Fi y obtuvo `192.168.1.69` en esta prueba (IP DHCP, puede cambiar);
+  la página HTTP raíz respondió. No se publicaron las credenciales.
+- `OTA_PASSWORD` no está configurada: el firmware se ajustó para dejar OTA
+  **desactivado** en ese caso. El servidor HTTP sigue sin autenticación, por lo
+  que no debe exponerse fuera de una LAN de confianza ni usarse con 230 V hasta
+  revisar el control remoto.
 - **Pendiente:** inspeccionar/medir aislamiento de las PCB recibidas, soldar
-  zócalos U1, probar una placa sólo a 5 V con el SHT40, y crear/cargar el
-  proyecto DGUS para la pantalla. No se ha probado con 230 V.
+  zócalos U1 y crear/cargar el proyecto DGUS para la pantalla. Ya están
+  preparados el fondo 480 × 480 y el mapa de controles en
+  `pantalla_rev_c/LEEME.md`, pero falta generar `DWprj.hmi` y `DWIN_SET` con
+  DGUS Tool. El SHT40 ya dio lecturas en una prueba de la placa a 5 V. No se ha
+  probado con 230 V.
+- El 2026-11-25 se observó una fecha RTC imposible (`2000-00-01 165:140:00`)
+  con SHT40 ya dando lecturas. Se corrigió el firmware para validar el RTC,
+  sincronizarlo por NTP en UTC y mostrar hora de Madrid con CET/CEST. Se cargó
+  en el ESP8266EX (`Hash of data verified`) y se comprobó que la página
+  mostraba `2026-11-25 19:45:13` a las `18:45:13 UTC`. El monitor serie mostró
+  inicialmente `RTC unavailable`. Tras revisar cables del ZS-042, un escáner
+  I²C temporal detectó `0x44` (SHT40), `0x57` (EEPROM ZS-042) y `0x68` (DS3231)
+  dos veces. Se restauró y verificó el firmware normal; el monitor confirmó
+  `RTC synchronized from NTP (UTC)` y la web dio hora correcta de Madrid. La
+  CR2032 midió 2,98 V. Pendiente: probar retención tras desconectar USB durante
+  varios minutos. Fotos del ZS-042 confirman la ruta de carga: resistencia `201`
+  (200 Ω) junto a SCL y diodo debajo. Ignacio desoldó la `201` el 2026-11-26
+  para usar la CR2032 no recargable. La `102` del LED POWER permanece instalada.
 
 Repositorio: <https://github.com/nachobh/thermostat> (rama `main`).
 Enlaces de ficheros: `https://github.com/nachobh/thermostat/blob/main/<ruta>`.
@@ -85,8 +107,9 @@ Lista completa en [LEEME_PEDIDO.md](https://github.com/nachobh/thermostat/blob/m
 
 [firmware/thermostat_rev_b/thermostat_rev_b.ino](https://github.com/nachobh/thermostat/blob/main/firmware/thermostat_rev_b/thermostat_rev_b.ino) (común a Rev B y C).
 Compila con arduino-cli, `esp8266:esp8266:nodemcuv2` (core 3.1.2) y las librerías Adafruit SHT4x 1.0.5, DHT sensor library 1.4.7 y RTClib 2.1.4.
-Compilado y flasheado en un NodeMCU real el 2026-11-25; todavía no probado
-insertado en la PCB ni con SHT40/pantalla conectados.
+Compilado y flasheado en un NodeMCU real el 2026-11-25, incluida una segunda
+carga con Wi-Fi. Todavía no probado con zócalos soldados en la PCB ni con
+SHT40/pantalla conectados de forma fiable.
 
 - Por defecto: SHT40, encendido y apagado desde la pantalla o con `/power?on=…`, OTA por WiFi («termostato»). Para la Rev B: `-DUSE_DHT22=1 -DUSE_ONOFF_SWITCH=1`.
 - Control: histéresis de 0,5 °C, antiarranque del compresor de 5 min, calor y frío nunca a la vez, ventilador obligatorio con carga térmica y todo apagado si no hay lectura válida en 1 min.

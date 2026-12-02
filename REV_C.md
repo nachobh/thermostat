@@ -60,16 +60,34 @@ de la última sección. La Rev B (`REV_B.md`) se conserva tal cual como alternat
 ## Firmware
 
 Actualización 2026-11-25: un NodeMCU ESP8266EX ha sido programado por USB con
-el firmware Rev C por defecto; flash verificada y ejecución confirmada por
-monitor serie a 115200. Sin SHT40 conectado informa de fallo de lectura, como
-se esperaba. No se ha probado aún en la PCB ni con cargas. La compilación no
-incluye credenciales Wi-Fi, por lo que OTA queda pendiente.
+el firmware Rev C; flash verificada y ejecución confirmada por monitor serie a
+115200. Se recompiló con `Secrets.h` local y se verificó conexión Wi-Fi y
+respuesta de la página HTTP. Después, el SHT40 conectado a la Rev C entregó
+lecturas de temperatura y humedad. OTA se desactiva si no se define
+`OTA_PASSWORD`; el servidor HTTP aún no tiene autenticación. No se ha probado
+con cargas de 230 V.
 
 Compila (2026-10-21, core ESP8266 3.1.2) en dos variantes:
 - **Por defecto, SHT40** (Adafruit SHT4x 1.0.5): I²C en D1/D2, dirección 0x44, alta precisión y sin calentador. Si no responde, lo reintenta y, sin lectura válida durante 1 minuto, apaga todo.
 - **`-DUSE_DHT22=1`:** DHT22 en D5, para la Rev B.
 - **Encendido por software** (Rev C): teclas DGUS 0x0020 (alternar), 0x0021 (encender) y 0x0022 (apagar), y `/power?on=true|false`. Apagado = todas las salidas fuera y la pantalla solo muestra datos. Con `-DUSE_ONOFF_SWITCH=1` vuelve el interruptor de J4 (Rev B).
-- **OTA por WiFi:** en la Rev C el USB de la Amica queda dentro de la caja. La primera carga se hace por USB en el banco y las siguientes con ArduinoOTA (nombre `termostato`, contraseña opcional `OTA_PASSWORD` en `Secrets.h`). Mientras se actualiza, todas las cargas quedan apagadas.
+- **OTA por WiFi:** en la Rev C el USB de la Amica queda dentro de la caja. La primera carga se hace por USB en el banco; para habilitar ArduinoOTA (nombre `termostato`) hay que definir `OTA_PASSWORD` en `Secrets.h`. Sin contraseña OTA permanece desactivado. Durante una actualización todas las cargas quedan apagadas.
+- **Hora RTC/NTP (2026-11-25):** el firmware rechaza registros DS3231 inválidos,
+  obtiene UTC por NTP cuando hay Wi-Fi, verifica la escritura al RTC y muestra
+  la hora de Madrid con cambio CET/CEST. Sin NTP usa el RTC UTC previamente
+  sincronizado; si ninguno da una fecha válida, muestra «HORA SIN SINCRONIZAR».
+  Cargado y verificado en el NodeMCU real. Tras revisar la conexión del ZS-042,
+  el escáner I²C encontró `0x44` (SHT40), `0x57` (EEPROM del ZS-042) y `0x68`
+  (DS3231) en dos pasadas. Restaurado el firmware normal, el monitor confirmó
+  `RTC synchronized from NTP (UTC)` y la web mostró `2026-11-25 20:51:28`
+  mientras eran aproximadamente las `19:51:28 UTC`. Falta probar la retención
+  del reloj durante un corte real de alimentación; un reset USB no la prueba.
+  El módulo usado es ZS-042 con CR2032 (2,98 V). Una foto de su cara de
+  componentes muestra la resistencia `201` (200 Ω) junto a `SCL` y un diodo
+  justo debajo: es la ruta de carga de la pila en este diseño. Ignacio
+  desoldó la `201` el 2026-11-26 para usar la CR2032 no recargable; se conserva
+  la resistencia `102` del LED POWER. Falta verificar que el RTC conserva la
+  hora tras varios minutos sin alimentación principal.
 
 ## Caja v10
 
