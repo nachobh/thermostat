@@ -60,7 +60,13 @@ const int DHTPin = 14;         // D5 (GPIO14) -> J3 DATA (solo Rev B con DHT22)
 const int FAN_PIN = 12;        // D6 (GPIO12) -> RL3 -> J20 VENT (Eberle 3)
 const int COMPRESSOR_PIN = 13; // D7 (GPIO13) -> RL1 -> J20 COMP (Eberle 4)
 const int HEATING_PIN = 15;    // D8 (GPIO15) -> RL2 -> J20 CALOR (Eberle 1)
-const int DWIN_RX_PIN = 0;     // D3 (GPIO0) <- TX de la pantalla (J2.3)
+#ifndef DWIN_RX_GPIO
+#define DWIN_RX_GPIO 0
+#endif
+#if USE_DHT22 && DWIN_RX_GPIO == 14
+#error "DWIN RX and DHT22 cannot share D5/GPIO14"
+#endif
+const int DWIN_RX_PIN = DWIN_RX_GPIO; // D3 de serie, D5 con puente D3-D5 en la Rev C
 const int DWIN_TX_PIN = 2;     // D4 (GPIO2) -> RX de la pantalla (J2.4)
 const int CONTROL_PIN = 16;    // D0 (GPIO16) <- J4 interruptor a 3V3 (solo Rev B)
 #ifndef USE_ONOFF_SWITCH
@@ -93,6 +99,9 @@ constexpr size_t SENSOR_SAMPLE_COUNT = 30;
 // Pantalla DWIN (DGUS II). Mapa de variables en DWIN_DGUS_REV_B.md.
 #ifndef DWIN_BAUD
 #define DWIN_BAUD 115200
+#endif
+#ifndef DWIN_RX_DIAGNOSTIC
+#define DWIN_RX_DIAGNOSTIC 0
 #endif
 constexpr uint16_t VP_ROOM_TEMP = 0x1000;   // int16, decimas de grado
 constexpr uint16_t VP_HUMIDITY = 0x1001;    // int16, decimas de %
@@ -369,8 +378,17 @@ void pollDisplay(void) {
   static uint8_t frame[32];
   static uint8_t length = 0;
   static uint8_t expected = 0;
+#if DWIN_RX_DIAGNOSTIC
+  static uint32_t rxBytes = 0;
+  static uint32_t rxFrames = 0;
+  static uint32_t badLengths = 0;
+  static unsigned long lastReportMs = 0;
+#endif
   while (dwin.available()) {
     uint8_t byteRead = (uint8_t)dwin.read();
+#if DWIN_RX_DIAGNOSTIC
+    ++rxBytes;
+#endif
     if (length == 0 && byteRead != 0x5A) continue;
     if (length == 1 && byteRead != 0xA5) {
       length = 0;
@@ -380,20 +398,43 @@ void pollDisplay(void) {
     if (length == 3) {
       expected = byteRead;
       if (expected < 3 || expected > sizeof(frame) - 3) {
+#if DWIN_RX_DIAGNOSTIC
+        ++badLengths;
+#endif
         length = 0;
         continue;
       }
     }
     if (length >= 3 && length == expected + 3) {
+#if DWIN_RX_DIAGNOSTIC
+      ++rxFrames;
+#endif
       // frame: 5A A5 LEN 83 VPH VPL N D0H D0L ...
       if (frame[3] == 0x83 && expected >= 6) {
         uint16_t vp = ((uint16_t)frame[4] << 8) | frame[5];
         uint16_t value = ((uint16_t)frame[7] << 8) | frame[8];
+#if DWIN_RX_DIAGNOSTIC
+        Serial.print("DWIN RX VP=0x");
+        Serial.print(vp, HEX);
+        Serial.print(" valor=0x");
+        Serial.println(value, HEX);
+#endif
         if (vp == VP_KEY) handleKey(value);
       }
       length = 0;
     }
   }
+#if DWIN_RX_DIAGNOSTIC
+  if (millis() - lastReportMs >= 5000) {
+    lastReportMs = millis();
+    Serial.print("DWIN RX bytes=");
+    Serial.print(rxBytes);
+    Serial.print(" tramas=");
+    Serial.print(rxFrames);
+    Serial.print(" longitudes_invalidas=");
+    Serial.println(badLengths);
+  }
+#endif
 }
 
 void setPowerOn(boolean on) {
