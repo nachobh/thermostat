@@ -19,7 +19,7 @@
 //  - Encendido/apagado: en la Rev C desde la pantalla (teclas 0x0020-0x0022) o por /power, y se
 //    recuerda tras un corte. Con -DUSE_ONOFF_SWITCH=1 manda el interruptor de J4 en D0 (Rev B).
 //  - Actualizacion por WiFi (ArduinoOTA, nombre "termostato"): en la Rev C el USB de la NodeMCU
-//    queda dentro de la caja. Contrasena opcional OTA_PASSWORD en Secrets.h.
+//    queda dentro de la caja. Para habilitar OTA, definir OTA_PASSWORD en Secrets.h.
 #include <Arduino.h>
 #include <ArduinoOTA.h>
 #include <EEPROM.h>
@@ -233,7 +233,11 @@ void setup() {
 
   server.begin();
   Serial.println("HTTP server started");
+#ifdef OTA_PASSWORD
   startOta();
+#else
+  Serial.println("OTA disabled: define OTA_PASSWORD in Secrets.h to enable it");
+#endif
 
   // Conserva la espera de 300 s tras cada arranque antes de energizar una carga termica.
   lastThermalChangeMs = millis();
@@ -290,7 +294,9 @@ void loop() {
   }
 
   server.handleClient();
+#ifdef OTA_PASSWORD
   ArduinoOTA.handle();
+#endif
   if (mdnsAvailable) {
     MDNS.update();
   }
