@@ -75,10 +75,15 @@ const int CONTROL_PIN = 16;    // D0 (GPIO16) <- J4 interruptor a 3V3 (solo Rev 
 const char* ssid = STASSID;
 const char* password = STAPSK;
 
-// Antiarranque del compresor: espera minima entre cualquier cambio termico y el
-// siguiente encendido (5 min; el apagado nunca se retrasa). Tambien cuenta desde
-// el arranque, de modo que tras un corte de red el compresor espera 5 min.
-constexpr unsigned long THERMAL_CHANGE_MS = 300000UL;
+// Espera de 5 min tras energizar el control o cambiar una salida termica.
+// Durante la espera no arrancan las salidas; las que ya estan activas pueden apagarse.
+constexpr uint16_t MIN_PROTECTION_MINUTES = 5;
+constexpr uint16_t MAX_PROTECTION_MINUTES = 30;
+constexpr uint8_t DEFAULT_MARGIN_TENTHS = 5;
+constexpr uint8_t MIN_MARGIN_TENTHS = 1;
+constexpr uint8_t MAX_MARGIN_TENTHS = 30;
+constexpr uint16_t MAX_TIMER_MINUTES = 1440;
+constexpr unsigned long MINUTE_MS = 60000UL;
 constexpr uint8_t MAX_ENERGISED_COILS = 2;  // calor y frio nunca juntos -> como mucho 2
 constexpr unsigned long SENSOR_SAMPLE_MS = 2000UL;
 constexpr unsigned long SENSOR_WINDOW_MS = 60000UL;
@@ -89,7 +94,6 @@ constexpr unsigned long RTC_NTP_WRITE_MS = 3600000UL;
 constexpr unsigned long RTC_NTP_RETRY_MS = 30000UL;
 constexpr time_t MIN_VALID_UNIX_TIME = 1704067200;  // 2024-01-01 UTC
 constexpr double SENSOR_OUTLIER_C = 2.0;
-constexpr double CONTROL_HYSTERESIS_C = 0.5;
 constexpr double DEFAULT_SETPOINT_C = 21.0;
 constexpr double SETPOINT_MIN_C = 15.0;
 constexpr double SETPOINT_MAX_C = 30.0;
@@ -111,6 +115,10 @@ constexpr uint16_t VP_MODE = 0x1004;        // 0 auto, 1 calor, 2 frio, 3 solo v
 constexpr uint16_t VP_HOUR = 0x1005;
 constexpr uint16_t VP_MINUTE = 0x1006;
 constexpr uint16_t VP_WAIT_S = 0x1007;      // segundos de antiarranque pendientes
+constexpr uint16_t VP_PROTECTION_MIN = 0x1008;
+constexpr uint16_t VP_MARGIN_TENTHS = 0x1009;
+constexpr uint16_t VP_TIMER_ACTION = 0x100A;
+constexpr uint16_t VP_TIMER_MIN = 0x100B;
 constexpr uint16_t VP_KEY = 0x2000;         // codigo de tecla devuelto por la pantalla
 constexpr uint16_t STATUS_COMP = 1 << 0;
 constexpr uint16_t STATUS_HEAT = 1 << 1;
@@ -162,6 +170,12 @@ unsigned long lastDisplayMs = 0;
 unsigned long lastRtcNtpWriteMs = 0;
 unsigned long setpointChangedMs = 0;
 boolean setpointDirty = false;
+uint16_t protectionMinutes = MIN_PROTECTION_MINUTES;
+uint8_t marginTenths = DEFAULT_MARGIN_TENTHS;
+enum TimerAction : uint8_t { TIMER_INACTIVE, TIMER_OFF, TIMER_ON };
+TimerAction timerAction = TIMER_INACTIVE;
+unsigned long timerStartedMs = 0;
+unsigned long timerDurationMs = 0;
 
 struct SensorSample {
   double temperature;
@@ -193,6 +207,13 @@ struct StoredSetpoint {
   uint8_t powerOn;
 };
 constexpr uint32_t SETPOINT_MAGIC = 0x54524332;  // "TRC2"
+struct StoredSettings {
+  uint32_t magic;
+  uint16_t protectionMinutes;
+  uint8_t marginTenths;
+};
+constexpr uint32_t SETTINGS_MAGIC = 0x54525331;  // "TRS1"
+constexpr int SETTINGS_OFFSET = sizeof(StoredSetpoint);
 
 void setup() {
   // Fijar el latch antes de habilitar las salidas reduce pulsos durante el boot.
@@ -243,6 +264,8 @@ void setup() {
   server.on("/", handleRoot);
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/mode", HTTP_POST, setMode);
+  server.on("/api/settings", HTTP_POST, setSettings);
+  server.on("/api/timer", HTTP_POST, setTimer);
   server.onNotFound(handleNotFound);
   server.on("/temp", HTTP_GET, getTemp);
   server.on("/hot", HTTP_GET, forceHot);
@@ -282,6 +305,9 @@ void updateControlState(void) {
 void loop() {
   updateControlState();
   pollDisplay();
+  if (timerAction != TIMER_INACTIVE && timerRemainingMs() == 0) {
+    setPowerOn(timerAction == TIMER_ON);
+  }
   // Seguir midiendo en OFF: la pantalla y la web muestran lecturas actuales.
   sensorAvailable = updateFilteredSensor();
 
@@ -293,12 +319,13 @@ void loop() {
       // Sin una medida valida del ultimo minuto, el unico fallback seguro es apagar.
       allOutputsOffImmediate();
     } else {
-      if (compressorForcedOn || (!heatingForcedOn && !compressorForcedOff && t > temp + CONTROL_HYSTERESIS_C)) {
+      const double margin = marginTenths / 10.0;
+      if (compressorForcedOn || (!heatingForcedOn && !compressorForcedOff && t > temp + margin)) {
         setCompressorOn();
-      } else if (heatingForcedOn || (!compressorForcedOn && !heatingForcedOff && t < temp - CONTROL_HYSTERESIS_C)) {
+      } else if (heatingForcedOn || (!compressorForcedOn && !heatingForcedOff && t < temp - margin)) {
         setHeatingOn();
       } else if (!compressorForcedOn && !heatingForcedOn &&
-                 t >= temp - CONTROL_HYSTERESIS_C && t <= temp + CONTROL_HYSTERESIS_C) {
+                 t >= temp - margin && t <= temp + margin) {
         setThermalOff();
       }
 
@@ -364,15 +391,16 @@ void refreshDisplay(void) {
   else if (compressorForcedOn) mode = 2;
   else if (fanForcedOn && heatingForcedOff && compressorForcedOff) mode = 3;
 
-  unsigned long elapsed = millis() - lastThermalChangeMs;
-  uint16_t waitSeconds = elapsed >= THERMAL_CHANGE_MS ? 0 : (THERMAL_CHANGE_MS - elapsed + 999UL) / 1000UL;
-
   dwinWriteWord(VP_ROOM_TEMP, sensorAvailable ? tenths(t) : (int16_t)-9999);
   dwinWriteWord(VP_HUMIDITY, sensorAvailable ? tenths(h) : (int16_t)-9999);
   dwinWriteWord(VP_SETPOINT, tenths(temp));
   dwinWriteWord(VP_STATUS, (int16_t)status);
   dwinWriteWord(VP_MODE, (int16_t)mode);
-  dwinWriteWord(VP_WAIT_S, (int16_t)waitSeconds);
+  dwinWriteWord(VP_WAIT_S, (int16_t)protectionRemainingSeconds());
+  dwinWriteWord(VP_PROTECTION_MIN, protectionMinutes);
+  dwinWriteWord(VP_MARGIN_TENTHS, marginTenths);
+  dwinWriteWord(VP_TIMER_ACTION, timerAction);
+  dwinWriteWord(VP_TIMER_MIN, (timerRemainingMs() + MINUTE_MS - 1) / MINUTE_MS);
   if (clockAvailable) {
     dwinWriteWord(VP_HOUR, rightNow.hour());
     dwinWriteWord(VP_MINUTE, rightNow.minute());
@@ -444,6 +472,7 @@ void pollDisplay(void) {
 }
 
 void setPowerOn(boolean on) {
+  timerAction = TIMER_INACTIVE;
   powerOn = on;
   updateControlState();
   if (!on) {
@@ -522,7 +551,7 @@ void changeSetpoint(double requested) {
 }
 
 void loadSetpoint(void) {
-  EEPROM.begin(sizeof(StoredSetpoint));
+  EEPROM.begin(SETTINGS_OFFSET + sizeof(StoredSettings));
   StoredSetpoint stored;
   EEPROM.get(0, stored);
   double value = stored.tenths / 10.0;
@@ -532,6 +561,14 @@ void loadSetpoint(void) {
   } else {
     temp = DEFAULT_SETPOINT_C;
     powerOn = true;
+  }
+  StoredSettings settings;
+  EEPROM.get(SETTINGS_OFFSET, settings);
+  if (settings.magic == SETTINGS_MAGIC &&
+      settings.protectionMinutes >= MIN_PROTECTION_MINUTES && settings.protectionMinutes <= MAX_PROTECTION_MINUTES &&
+      settings.marginTenths >= MIN_MARGIN_TENTHS && settings.marginTenths <= MAX_MARGIN_TENTHS) {
+    protectionMinutes = settings.protectionMinutes;
+    marginTenths = settings.marginTenths;
   }
 }
 
@@ -652,6 +689,70 @@ void setPower()
   }
   setPowerOn(server.arg("on").equals("true"));
   server.send(200, "text/plain", String("Termostato ") + (powerOn ? "encendido" : "apagado"));
+#endif
+}
+
+bool readIntegerArg(const char* name, uint16_t minimum, uint16_t maximum, uint16_t &result) {
+  const String value = server.arg(name);
+  if (value.isEmpty() || value.length() > 4) return false;
+  uint16_t parsed = 0;
+  for (unsigned int i = 0; i < value.length(); ++i) {
+    const char digit = value[i];
+    if (digit < '0' || digit > '9') return false;
+    parsed = parsed * 10 + (digit - '0');
+  }
+  if (parsed < minimum || parsed > maximum) return false;
+  result = parsed;
+  return true;
+}
+
+void setSettings(void) {
+  uint16_t minutes, margin;
+  if (!readIntegerArg("protection_minutes", MIN_PROTECTION_MINUTES, MAX_PROTECTION_MINUTES, minutes) ||
+      !readIntegerArg("margin_tenths", MIN_MARGIN_TENTHS, MAX_MARGIN_TENTHS, margin)) {
+    server.send(400, "text/plain", "Espera: 5–30 min. Margen: 0,1–3,0 °C.");
+    return;
+  }
+  if (minutes != protectionMinutes || margin != marginTenths) {
+    const StoredSettings settings = {SETTINGS_MAGIC, minutes, static_cast<uint8_t>(margin)};
+    EEPROM.put(SETTINGS_OFFSET, settings);
+    if (!EEPROM.commit()) {
+      const StoredSettings previous = {SETTINGS_MAGIC, protectionMinutes, marginTenths};
+      EEPROM.put(SETTINGS_OFFSET, previous);
+      server.send(500, "text/plain", "No se pudieron guardar los ajustes");
+      return;
+    }
+    protectionMinutes = minutes;
+    marginTenths = margin;
+  }
+  server.send(200, "text/plain", "Ajustes guardados");
+}
+
+unsigned long timerRemainingMs(void) {
+  if (timerAction == TIMER_INACTIVE) return 0;
+  const unsigned long elapsed = millis() - timerStartedMs;
+  return elapsed >= timerDurationMs ? 0 : timerDurationMs - elapsed;
+}
+
+void setTimer(void) {
+#if USE_ONOFF_SWITCH
+  server.send(409, "text/plain", "El interruptor de J4 controla el encendido");
+#else
+  const String action = server.arg("action");
+  if (action == "cancel") {
+    timerAction = TIMER_INACTIVE;
+    server.send(200, "text/plain", "Temporizador cancelado");
+    return;
+  }
+  uint16_t minutes;
+  if ((action != "off" && action != "on") || !readIntegerArg("minutes", 1, MAX_TIMER_MINUTES, minutes)) {
+    server.send(400, "text/plain", "Elige encender o apagar en 1–1440 minutos");
+    return;
+  }
+  timerDurationMs = minutes * MINUTE_MS;
+  timerStartedMs = millis();
+  timerAction = action == "on" ? TIMER_ON : TIMER_OFF;
+  server.send(200, "text/plain", "Temporizador programado");
 #endif
 }
 
@@ -900,8 +1001,14 @@ void enforceCoilBudget(void) {
   }
 }
 
+uint16_t protectionRemainingSeconds(void) {
+  const unsigned long elapsed = millis() - lastThermalChangeMs;
+  const unsigned long duration = protectionMinutes * MINUTE_MS;
+  return elapsed >= duration ? 0 : (duration - elapsed + 999UL) / 1000UL;
+}
+
 boolean thermalChangeAllowed(void) {
-  return millis() - lastThermalChangeMs >= THERMAL_CHANGE_MS;
+  return protectionRemainingSeconds() == 0;
 }
 
 void allOutputsOffImmediate(void) {
@@ -1030,12 +1137,8 @@ void handleStatus() {
   if (heatingForcedOn) mode = "heat";
   else if (compressorForcedOn) mode = "cool";
   else if (fanForcedOn && heatingForcedOff && compressorForcedOff) mode = "fan";
-  const unsigned long elapsed = millis() - lastThermalChangeMs;
-  const unsigned long waitSeconds = elapsed >= THERMAL_CHANGE_MS ? 0 :
-      (THERMAL_CHANGE_MS - elapsed + 999UL) / 1000UL;
-
   String json;
-  json.reserve(400);
+  json.reserve(560);
   json += F("{\"power_on\":");
   json += powerIsOn ? "true" : "false";
   json += F(",\"sensor_ok\":");
@@ -1051,7 +1154,17 @@ void handleStatus() {
   json += F("\",\"fan_forced\":");
   json += fanForcedOn ? "true" : "false";
   json += F(",\"wait_seconds\":");
-  json += String(waitSeconds);
+  json += String(protectionRemainingSeconds());
+  json += F(",\"protection_minutes\":");
+  json += String(protectionMinutes);
+  json += F(",\"margin_tenths\":");
+  json += String(marginTenths);
+  json += F(",\"timer_supported\":");
+  json += USE_ONOFF_SWITCH ? "false" : "true";
+  json += F(",\"timer_action\":\"");
+  json += timerAction == TIMER_ON ? "on" : (timerAction == TIMER_OFF ? "off" : "none");
+  json += F("\",\"timer_seconds\":");
+  json += String((timerRemainingMs() + 999UL) / 1000UL);
   json += F(",\"clock\":\"");
   json += date;
   json += F("\",\"outputs\":{\"compressor\":");

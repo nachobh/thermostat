@@ -29,6 +29,15 @@ pantalla en la placa.
 | 0x1005 | hora (RTC) | 0–23 | Data Variable |
 | 0x1006 | minuto (RTC) | 0–59 | Data Variable |
 | 0x1007 | antiarranque pendiente | segundos | Data Variable |
+| 0x1008 | espera de protección configurada | minutos (5–30) | Data Variable, 0 decimales |
+| 0x1009 | margen de temperatura en AUTO | décimas de °C (1–30) | Data Variable, 1 decimal |
+| 0x100A | acción del temporizador | 0 inactivo · 1 apagar · 2 encender | Variable Icon |
+| 0x100B | tiempo restante del temporizador | minutos, redondeados hacia arriba | Data Variable, 0 decimales |
+
+Los VP `0x1008`–`0x100B` se actualizan desde el NodeMCU. Para editar los
+ajustes o programar el temporizador, usa la web del termostato. Los dos
+ajustes se conservan al reiniciar. El temporizador se cancela al reiniciar
+o al enviar una orden manual de encendido o apagado.
 
 ## Teclas (Basic Touch → «Return Key Code»)
 
