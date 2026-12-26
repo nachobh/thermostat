@@ -53,3 +53,13 @@ modules.order
 Module.symvers
 Mkfile.old
 dkms.conf
+
+# Copias locales, material original y pruebas de la DWIN
+/pantalla_rev_c/DWIN_SET/DSC*.JPG
+/pantalla_rev_c/DWIN_SET (Copiar)/
+/pantalla_rev_c/DWIN_SET/32_fondo.ICL
+/pantalla_rev_c/DWIN_SET/40_modos.ICL
+/pantalla_rev_c/carga_pantalla/
+/pantalla_rev_c/reparacion_dgus/
+/pantalla_rev_c/fuentes_prueba/
+/pantalla_rev_c/salida_sd/

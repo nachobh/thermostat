@@ -1,4 +1,29 @@
-# Termostato Rev C. Guía de puesta en marcha
+# Termostato Rev C. Actualizar la pantalla DWIN
+
+La prueba 08 confirmó que la fuente ASCII y los tamaños pequeños funcionan con
+la biblioteca de fondos 24 y la biblioteca de modos 28. Usa esos ID en esta
+pantalla de 8 MiB. Los ID 32 y 40 se usaron en pruebas anteriores y pueden
+sobrescribir la fuente.
+
+1. Edita el proyecto DGUS y genera en `DWIN_SET`. Empaqueta los fondos 00 a 09
+   como `24_fondo.ICL` y los cinco modos como `28_modos.ICL`.
+2. Ejecuta `python3 pantalla_rev_c/preparar_sd.py` desde la raíz del repositorio.
+   El script comprueba los ICL, el CFG y los controles de despertar y diapositivas.
+   En el paquete, coloca el icono de modo detrás de los valores numéricos.
+3. Copia únicamente la nueva carpeta DWIN_SET que imprime el script a la raíz
+   de la microSD. Con `--solo-fondos` el paquete incluye solo los dos ICL.
+
+El paquete habitual conserva la fuente ya instalada en la pantalla. Para
+recuperarla a partir de una copia local usa `--fuente ruta/0_DWIN_ASC.HZK`.
+Se conservan localmente las fotos originales y ensayos previos. Los apartados
+históricos pueden mencionar rutas y bibliotecas anteriores. Para flashear,
+sigue el procedimiento de arriba.
+
+Antes de regenerar, conserva la página 00 con un Variable Icon en VP 1004
+(biblioteca 28, valores e iconos 0 a 4), la tecla 0031 de diapositivas en
+VP 2000, y la tecla 0030 de despertar en toda la pantalla en páginas 02 a 09.
+
+## Notas históricas de puesta en marcha
 
 D3/GPIO0 funciona tras repasar su soldadura. La pantalla se queda en D3 para RX
 y D4 para TX. El proyecto DGUS ya tiene el efecto de pulsación en los siete
@@ -123,3 +148,106 @@ es una etapa aparte.
 
 [Mapa de variables del firmware](../firmware/thermostat_rev_b/DWIN_DGUS_REV_B.md) ·
 [Guía oficial DGUS II, sección 7.2](https://forums.dwin-global.com/wp-content/uploads/2023/10/T5L_DGUSII-Application-Development-Guide-2022331.pdf)
+
+## 6. Reposo, diapositivas y calendario
+
+### Preparar las páginas
+
+1. Añade `03_reposo.png` de **480 × 480**, negro, como fondo de la página
+   **03**. Conserva los índices 00 (panel), 01 (efecto de pulsación) y 02
+   (estado, si la usas). Si aún no tienes página 02, usa un fondo provisional
+   para que el reposo quede en el índice 03 del ICL.
+2. Pon los controles **Data Variable** en blanco RGB565 `FFFF` y dibuja los
+   separadores `/` y `:` en el fondo. Usa estos VP en hexadecimal.
+
+   | Campos | VP | Formato |
+   |---|---|---|
+   | Día, mes, año | `100C`, `100D`, `100E` | 2, 2 y 4 dígitos, 0 decimales |
+   | Hora, minuto | `1005`, `1006` | 2 dígitos, 0 decimales |
+   | Temperatura ambiente | `1000` | Tipo entero con signo, 1 decimal, igual que en 00 |
+
+   Activa los ceros iniciales para fecha y hora. La fecha es local y procede
+   del reloj que valida el NodeMCU mediante RTC o NTP. Si no tiene hora válida,
+   día, mes y año valen cero. El valor de temperatura `-9999` en el VP
+   indica que no hay una lectura reciente. Con un decimal se dibujará
+   como `-999,9` si usas únicamente Data Variable.
+3. En **03**, crea un único **Return Key Code** de pantalla completa
+   (X 0, Y 0, 480 × 480, última coordenada 479 si el editor pide el extremo).
+   Configura VP `2000`, **Int**, **Key value** `0030`,
+   **Data auto-uploading** marcado, **No button effect** y
+   **No page switching**. El NodeMCU recibe el toque y vuelve a 00.
+4. Añade los fondos `04_diapositiva.png` y `05_diapositiva.png` a las
+   páginas **04** y **05**. Pon el mismo control de despertar en ambas.
+   Puedes añadir los mismos datos en vivo sobre las fotos. En la página 00,
+   crea un botón **Diapositivas** con VP `2000`, tecla `0031` y los mismos
+   ajustes de subida y cambio de página del paso 3. Alternará **04 ↔ 05**
+   cada **10 s** y un toque volverá al panel.
+5. Si quieres probar el reposo al instante, añade en 00 una tecla opcional
+   `0033`. En botones que solo navegan entre 00 y 02, puedes usar `0032`
+   en VP `2000` junto con el cambio de página local. Así ese toque cuenta
+   para el minuto de inactividad. Tocar un área sin control táctil deja
+   correr la cuenta. Las órdenes web también dejan correr esa cuenta.
+6. Regenera `32_fondo.ICL` verificando la correspondencia página–imagen
+   del 00 al 05. Pulsa **Generate** y aplica el paso 5 de carga por SD.
+
+### Activar y comprobar en el NodeMCU
+
+Una vez cargadas las páginas, vuelve a compilar con los comandos del paso 1.
+En `compile`, añade `--build-property 'compiler.cpp.extra_flags=-DDWIN_IDLE_PAGES=1'`
+y usa `/tmp/thermostat-revc-idle-build` como ruta de compilación y de grabación.
+El firmware con esa opción cambia a **03** tras **60 s** sin teclas, o entra
+en **04** al pulsar Diapositivas. El fondo negro conserva el reloj, la fecha
+y la temperatura visibles. La retroiluminación conserva su ajuste actual.
+
+Prueba el despertar desde 03, 04 y 05. Toca sobre el lugar donde estaría
+ON/OFF en 00 y comprueba que la primera pulsación solo vuelve al panel.
+Comprueba también que el modo y la consigna se mantienen al pasar por reposo
+y que los botones del panel siguen funcionando después.
+
+### Fecha en pantalla y programación semanal
+
+Para mostrar la fecha en cualquier página, copia los tres campos de fecha
+descritos arriba. Para mostrar el temporizador que ya existe, copia
+`100A` y `100B` del paso 4.
+
+Un calendario de horarios semanales requiere lógica adicional en el NodeMCU.
+El temporizador actual ejecuta una sola orden relativa, por ejemplo apagar
+en 20 minutos. Para una primera versión semanal, crea una página aparte
+con siete selectores de día, campos de hora y minuto, una acción
+**Encender/Apagar** y botones **Guardar** y **Cancelar**. DGUS puede enviar
+esas pulsaciones con **Return Key Code**. Se reservarían códigos propios
+para los selectores y un bloque de VP de lectura para los días, hora,
+minuto, acción y próxima ejecución. El firmware mantendría un borrador
+y devolvería a la pantalla los valores aceptados.
+
+Implementa primero la agenda en el NodeMCU. Debe validar el borrador,
+guardarlo en flash, ejecutar con fecha y hora local válidas y marcar cada
+ocurrencia para que solo se ejecute una vez, incluso si se repite una hora
+por el cambio de horario. El encendido programado debe pasar por la misma
+protección que el manual. Después enlaza los controles DGUS a ese mapa.
+
+[Guía oficial DGUS II sobre cambio de página e Image Animation](https://forums.dwin-global.com/wp-content/uploads/2023/06/T5L_DGUSII-Application-Development-Guide-2022331-1.pdf#page=110)
+
+## Actualizar los fondos conservando los controles de la prueba 06
+
+Regenera en `pantalla_rev_c/DWIN_SET` las bibliotecas de imágenes de 480 × 480.
+Usa `32_fondo.ICL` para los fondos 00 a 09 por orden y `40_modos.ICL` para
+AUTO, CALOR, FRÍO, VENT y APAGADO. El modo dibuja una imagen de pantalla completa.
+Mantén la misma posición para las etiquetas y botones en los dos juegos.
+
+Ejecuta `python3 ~/thermostat/pantalla_rev_c/preparar_sd.py` y copia la carpeta
+DWIN_SET que imprime a la raíz de la tarjeta en lugar de la anterior. Comprueba
+manualmente el orden de las imágenes. El script conserva los BIN y CFG de la
+prueba 06, por lo que tampoco incorpora nuevas ediciones de controles de DGUS.
+Para volver al proyecto editable, comprueba antes que la página 00 contiene
+una sola Variable Icon en 1004 detrás de los valores, y Return Key Code 0031
+en VP 2000 para el botón de fotos. En 02 verifica la temperatura en 1000.
+Consulta los tamaños en `reparacion_dgus/06_desde_34/LEEME.md`.
+
+Con DWIN_IDLE_PAGES=1, el firmware pide 02 tras 60 segundos de inactividad en 00.
+La tecla 0031 inicia el ciclo 03 a 09 cada 10 segundos. En 02 a 09 usa la
+tecla 0030 en toda la pantalla. La primera pulsación en reposo solo despierta.
+En /api/status, dwin_page_requested indica la página solicitada sin confirmar
+su representación. dwin_rx_bytes incluye respuestas automáticas. Para comprobar
+pulsaciones usa dwin_key_frames y dwin_last_key (decimal). ON/OFF vale 32,
++ y − valen 1 y 2, AUTO a VENT valen 16 a 19, despertar vale 48 y fotos 49.
