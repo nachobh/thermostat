@@ -1,5 +1,13 @@
 # Thermostat
 
+## Rev C en uso
+
+- [Firmware NodeMCU y mapa DWIN](firmware/thermostat_rev_b/DWIN_DGUS_REV_B.md)
+- [Preparar la microSD de la pantalla](pantalla_rev_c/GUIA_FINAL_REV_C.md)
+- [Mediciones del Eberle y perfil de banco](MEDIDAS_EBERLE_7007.md)
+- [Comparar las fuentes de 5 V](PRUEBAS_FUENTES_5V.md)
+
+
 Termostato ESP8266 para sustituir un Eberle 17225 7007. El cableado observado
 usa calefacción (borne 1), ventilador (3), compresor (4), L (5) y N 240 V (7).
 
