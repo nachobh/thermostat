@@ -33,6 +33,15 @@ pantalla en la placa.
 | 0x1009 | margen de temperatura en AUTO | décimas de °C (1–30) | Data Variable, 1 decimal |
 | 0x100A | acción del temporizador | 0 inactivo · 1 apagar · 2 encender | Variable Icon |
 | 0x100B | tiempo restante del temporizador | minutos, redondeados hacia arriba | Data Variable, 0 decimales |
+| 0x100C | día del mes | 1–31, 0 sin fecha válida | Data Variable, 2 dígitos |
+| 0x100D | mes | 1–12, 0 sin fecha válida | Data Variable, 2 dígitos |
+| 0x100E | año | 4 dígitos, 0 sin fecha válida | Data Variable, 4 dígitos |
+
+El reposo y las diapositivas se activan al compilar con
+`-DDWIN_IDLE_PAGES=1`. Usa estos códigos en `0x2000`: `0030` despertar,
+`0031` iniciar diapositivas, `0032` informar actividad de navegación y
+`0033` mostrar el reposo. Consulta la
+[configuración de páginas en DGUS](../../pantalla_rev_c/GUIA_FINAL_REV_C.md#6-reposo-diapositivas-y-calendario).
 
 Los VP `0x1008`–`0x100B` se actualizan desde el NodeMCU. Para editar los
 ajustes o programar el temporizador, usa la web del termostato. Los dos

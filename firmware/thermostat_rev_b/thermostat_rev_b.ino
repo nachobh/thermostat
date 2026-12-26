@@ -6,9 +6,8 @@
 //  - Tres reles Hongfa HF115F/005-1ZS3 en la PCB: +5V -> bobina A1, A2 -> colector
 //    BC817-40, emisor -> GND, 1N4148W en antiparalelo con cada bobina. Base: 1k
 //    desde el GPIO y 10k a GND (mantiene D8/GPIO15 bajo durante el boot).
-//  - 5 V de un cargador externo aislado (>= 2 A) por J1 y F1 (PTC 1,1 A). Con la
-//    pantalla y la NodeMCU sobra margen para tres bobinas, pero calefaccion y
-//    compresor nunca coinciden, asi que el maximo real son dos.
+//  - 5 V de un cargador externo aislado (>= 2 A) por J1 y F1 (PTC 1,1 A).
+//    -DEBERLE_7007=1 activa las tres bobinas para HEAT en la Rev C.
 //  - Borne J20: L, COMP (Eberle 4), CALOR (Eberle 1), VENT (Eberle 3); fusible F2 T6,3 A.
 //  - Pantalla DWIN T5L 480x480 por UART TTL 3,3 V en J2: TX pantalla -> 1k -> D3/GPIO0,
 //    RX pantalla <- 1k <- D4/GPIO2 (pull-ups de 10k: ambos pines deben estar altos al
@@ -84,9 +83,12 @@ constexpr uint8_t MIN_MARGIN_TENTHS = 1;
 constexpr uint8_t MAX_MARGIN_TENTHS = 30;
 constexpr uint16_t MAX_TIMER_MINUTES = 1440;
 constexpr unsigned long MINUTE_MS = 60000UL;
-constexpr uint8_t MAX_ENERGISED_COILS = 2;  // calor y frio nunca juntos -> como mucho 2
+#ifndef EBERLE_7007
+#define EBERLE_7007 0
+#endif
 constexpr unsigned long SENSOR_SAMPLE_MS = 2000UL;
 constexpr unsigned long SENSOR_WINDOW_MS = 60000UL;
+constexpr unsigned long SENSOR_BASELINE_MS = 3 * SENSOR_SAMPLE_MS;
 constexpr unsigned long WIFI_CONNECT_TIMEOUT_MS = 15000UL;
 constexpr unsigned long DISPLAY_REFRESH_MS = 500UL;
 constexpr unsigned long SETPOINT_SAVE_DELAY_MS = 10000UL;  // limita escrituras en flash
@@ -94,6 +96,8 @@ constexpr unsigned long RTC_NTP_WRITE_MS = 3600000UL;
 constexpr unsigned long RTC_NTP_RETRY_MS = 30000UL;
 constexpr time_t MIN_VALID_UNIX_TIME = 1704067200;  // 2024-01-01 UTC
 constexpr double SENSOR_OUTLIER_C = 2.0;
+constexpr double SENSOR_OUTLIER_RH = 10.0;  // puntos porcentuales
+constexpr size_t SENSOR_CONFIRM_COUNT = 3;
 constexpr double DEFAULT_SETPOINT_C = 21.0;
 constexpr double SETPOINT_MIN_C = 15.0;
 constexpr double SETPOINT_MAX_C = 30.0;
@@ -107,6 +111,9 @@ constexpr size_t SENSOR_SAMPLE_COUNT = 30;
 #ifndef DWIN_RX_DIAGNOSTIC
 #define DWIN_RX_DIAGNOSTIC 0
 #endif
+#ifndef DWIN_IDLE_PAGES
+#define DWIN_IDLE_PAGES 0  // activar cuando DGUS tenga las paginas 02-09
+#endif
 constexpr uint16_t VP_ROOM_TEMP = 0x1000;   // int16, decimas de grado
 constexpr uint16_t VP_HUMIDITY = 0x1001;    // int16, decimas de %
 constexpr uint16_t VP_SETPOINT = 0x1002;    // int16, decimas de grado
@@ -119,6 +126,9 @@ constexpr uint16_t VP_PROTECTION_MIN = 0x1008;
 constexpr uint16_t VP_MARGIN_TENTHS = 0x1009;
 constexpr uint16_t VP_TIMER_ACTION = 0x100A;
 constexpr uint16_t VP_TIMER_MIN = 0x100B;
+constexpr uint16_t VP_DAY = 0x100C;
+constexpr uint16_t VP_MONTH = 0x100D;
+constexpr uint16_t VP_YEAR = 0x100E;
 constexpr uint16_t VP_KEY = 0x2000;         // codigo de tecla devuelto por la pantalla
 constexpr uint16_t STATUS_COMP = 1 << 0;
 constexpr uint16_t STATUS_HEAT = 1 << 1;
@@ -138,7 +148,23 @@ enum DwinKey : uint16_t {
   KEY_POWER_TOGGLE = 0x0020,
   KEY_POWER_ON = 0x0021,
   KEY_POWER_OFF = 0x0022,
+  KEY_DISPLAY_WAKE = 0x0030,
+  KEY_DISPLAY_SLIDES = 0x0031,
+  KEY_DISPLAY_ACTIVITY = 0x0032,
+  KEY_DISPLAY_IDLE = 0x0033,
 };
+
+#if DWIN_IDLE_PAGES
+constexpr unsigned long DISPLAY_IDLE_MS = 60000UL;
+constexpr unsigned long DISPLAY_SLIDE_MS = 10000UL;
+constexpr uint16_t PAGE_HOME = 0;
+constexpr uint16_t PAGE_IDLE = 2;
+constexpr uint16_t PAGE_SLIDE_FIRST = 3;
+constexpr uint16_t PAGE_SLIDE_LAST = 9;
+uint16_t idlePage = PAGE_HOME;
+unsigned long lastTouchMs = 0;
+unsigned long lastPageChangeMs = 0;
+#endif
 
 boolean compressorOn;
 boolean heatingOn;
@@ -186,6 +212,8 @@ struct SensorSample {
 SensorSample sensorSamples[SENSOR_SAMPLE_COUNT];
 size_t sensorSampleHead = 0;
 size_t sensorSampleSize = 0;
+SensorSample sensorCandidates[SENSOR_CONFIRM_COUNT];
+size_t sensorCandidateCount = 0;
 
 DateTime rightNow;
 String date;
@@ -198,6 +226,9 @@ Adafruit_SHT4x sht4;
 boolean sht4Available = false;
 #endif
 RTC_DS3231 rtc;
+uint32_t dwinRxBytes = 0;
+uint32_t dwinKeyFrames = 0;
+uint16_t lastDwinKey = 0;
 SoftwareSerial dwin(DWIN_RX_PIN, DWIN_TX_PIN);
 
 // Consigna persistente (EEPROM emulada en flash).
@@ -305,6 +336,9 @@ void updateControlState(void) {
 void loop() {
   updateControlState();
   pollDisplay();
+#if DWIN_IDLE_PAGES
+  updateIdleDisplay();
+#endif
   if (timerAction != TIMER_INACTIVE && timerRemainingMs() == 0) {
     setPowerOn(timerAction == TIMER_ON);
   }
@@ -319,25 +353,7 @@ void loop() {
       // Sin una medida valida del ultimo minuto, el unico fallback seguro es apagar.
       allOutputsOffImmediate();
     } else {
-      const double margin = marginTenths / 10.0;
-      if (compressorForcedOn || (!heatingForcedOn && !compressorForcedOff && t > temp + margin)) {
-        setCompressorOn();
-      } else if (heatingForcedOn || (!compressorForcedOn && !heatingForcedOff && t < temp - margin)) {
-        setHeatingOn();
-      } else if (!compressorForcedOn && !heatingForcedOn &&
-                 t >= temp - margin && t <= temp + margin) {
-        setThermalOff();
-      }
-
-      // Nunca dejar compresor o calefaccion activos sin ventilacion.
-      if (fanForcedOn || (!fanForcedOff && (compressorOn || heatingOn ||
-          t - temp >= 3 || t - temp <= -3 || (t - temp <= -1 && h > 65)))) {
-        setFanOn();
-      } else {
-        setFanOff();
-      }
-
-      enforceCoilBudget();
+      updateDemand();
     }
   }
 
@@ -370,6 +386,25 @@ void dwinWriteWord(uint16_t vp, int16_t value) {
                            (uint8_t)((uint16_t)value >> 8), (uint8_t)((uint16_t)value & 0xFF)};
   dwin.write(frame, sizeof(frame));
 }
+
+#if DWIN_IDLE_PAGES
+void showDwinPage(uint16_t page) {
+  const uint8_t frame[] = {0x5A, 0xA5, 0x07, 0x82, 0x00, 0x84, 0x5A, 0x01,
+                           uint8_t(page >> 8), uint8_t(page)};
+  dwin.write(frame, sizeof(frame));
+  idlePage = page;
+  lastPageChangeMs = millis();
+}
+
+void updateIdleDisplay(void) {
+  const unsigned long now = millis();
+  if (idlePage == PAGE_HOME && now - lastTouchMs >= DISPLAY_IDLE_MS) {
+    showDwinPage(PAGE_IDLE);
+  } else if (idlePage >= PAGE_SLIDE_FIRST && now - lastPageChangeMs >= DISPLAY_SLIDE_MS) {
+    showDwinPage(idlePage == PAGE_SLIDE_LAST ? PAGE_SLIDE_FIRST : idlePage + 1);
+  }
+}
+#endif
 
 int16_t tenths(double value) {
   return (int16_t)lround(value * 10.0);
@@ -405,6 +440,9 @@ void refreshDisplay(void) {
     dwinWriteWord(VP_HOUR, rightNow.hour());
     dwinWriteWord(VP_MINUTE, rightNow.minute());
   }
+  dwinWriteWord(VP_DAY, clockAvailable ? rightNow.day() : 0);
+  dwinWriteWord(VP_MONTH, clockAvailable ? rightNow.month() : 0);
+  dwinWriteWord(VP_YEAR, clockAvailable ? rightNow.year() : 0);
 }
 
 // Recoge una trama completa y procesa las teclas (VP_KEY, subida automatica 0x83).
@@ -413,19 +451,21 @@ void pollDisplay(void) {
   static uint8_t length = 0;
   static uint8_t expected = 0;
 #if DWIN_RX_DIAGNOSTIC
-  static uint32_t rxBytes = 0;
+
   static uint32_t rxFrames = 0;
   static uint32_t badLengths = 0;
   static unsigned long lastReportMs = 0;
 #endif
+  static unsigned long lastRxMs = 0;
   while (dwin.available()) {
+    const unsigned long now = millis();
+    if (now - lastRxMs > 100) length = 0;
+    lastRxMs = now;
     uint8_t byteRead = (uint8_t)dwin.read();
-#if DWIN_RX_DIAGNOSTIC
-    ++rxBytes;
-#endif
+    ++dwinRxBytes;
     if (length == 0 && byteRead != 0x5A) continue;
     if (length == 1 && byteRead != 0xA5) {
-      length = 0;
+      length = byteRead == 0x5A ? 1 : 0;
       continue;
     }
     frame[length++] = byteRead;
@@ -453,7 +493,11 @@ void pollDisplay(void) {
         Serial.print(" valor=0x");
         Serial.println(value, HEX);
 #endif
-        if (vp == VP_KEY) handleKey(value);
+        if (vp == VP_KEY && expected == 6 && frame[6] == 1) {
+          ++dwinKeyFrames;
+          lastDwinKey = value;
+          handleDwinKey(value);
+        }
       }
       length = 0;
     }
@@ -462,7 +506,7 @@ void pollDisplay(void) {
   if (millis() - lastReportMs >= 5000) {
     lastReportMs = millis();
     Serial.print("DWIN RX bytes=");
-    Serial.print(rxBytes);
+    Serial.print(dwinRxBytes);
     Serial.print(" tramas=");
     Serial.print(rxFrames);
     Serial.print(" longitudes_invalidas=");
@@ -481,6 +525,32 @@ void setPowerOn(boolean on) {
   }
   setpointDirty = true;            // se guarda junto con la consigna
   setpointChangedMs = millis();
+}
+
+void handleDwinKey(uint16_t key) {
+#if DWIN_IDLE_PAGES
+  lastTouchMs = millis();
+  if (idlePage != PAGE_HOME) {
+    // Tras reiniciarse la DWIN puede estar en 00 mientras seguimos en reposo.
+    // La primera tecla solo sincroniza las paginas, nunca activa una salida.
+    showDwinPage(PAGE_HOME);
+    return;
+  }
+  if (key == KEY_DISPLAY_WAKE) {
+    showDwinPage(PAGE_HOME);
+    return;
+  }
+  if (key == KEY_DISPLAY_SLIDES) {
+    showDwinPage(PAGE_SLIDE_FIRST);
+    return;
+  }
+  if (key == KEY_DISPLAY_IDLE) {
+    showDwinPage(PAGE_IDLE);
+    return;
+  }
+#endif
+  if (key >= KEY_DISPLAY_WAKE && key <= KEY_DISPLAY_IDLE) return;
+  handleKey(key);
 }
 
 void handleKey(uint16_t key) {
@@ -509,8 +579,6 @@ void handleKey(uint16_t key) {
       compressorForcedOff = true;
       heatingForcedOn = true;
       heatingForcedOff = false;
-      setCompressorOff();
-      setHeatingOn();
       break;
     case KEY_MODE_COOL:
       if (!sensorAvailable) break;
@@ -518,8 +586,6 @@ void handleKey(uint16_t key) {
       heatingForcedOff = true;
       compressorForcedOn = true;
       compressorForcedOff = false;
-      setHeatingOff();
-      setCompressorOn();
       break;
     case KEY_MODE_FAN:
       // Solo ventilacion: termico apagado y ventilador forzado.
@@ -529,8 +595,6 @@ void handleKey(uint16_t key) {
       compressorForcedOff = true;
       fanForcedOn = true;
       fanForcedOff = false;
-      setThermalOff();
-      setFanOn();
       break;
     case KEY_FAN_AUTO:
       fanForcedOn = false;
@@ -612,12 +676,6 @@ void forceHot()
   if (heatingForcedOn) {
     compressorForcedOn = false;
     compressorForcedOff = false;
-    // Detener la carga opuesta inmediatamente; el nuevo arranque espera
-    // el intervalo anticiclo a partir de ese apagado.
-    setCompressorOff();
-    setHeatingOn();
-  } else {
-    setHeatingOff();
   }
   server.send(200, "text/plain", String("Calefaccion solicitada: " + String(heatingForcedOn)));
 }
@@ -633,10 +691,6 @@ void forceCold()
   if (compressorForcedOn) {
     heatingForcedOn = false;
     heatingForcedOff = false;
-    setHeatingOff();
-    setCompressorOn();
-  } else {
-    setCompressorOff();
   }
   server.send(200, "text/plain", String("Compresor solicitado: " + String(compressorForcedOn)));
 }
@@ -659,11 +713,6 @@ void forceFan()
   if (requestedOn && !activationSensorAvailable()) return;
   fanForcedOn = requestedOn;
   fanForcedOff = !fanForcedOn;
-  if (fanForcedOn) {
-    setFanOn();
-  } else {
-    setFanOff();
-  }
   server.send(200, "text/plain", String("Ventilador establecido a " + String(fanForcedOn)));
 }
 
@@ -818,7 +867,8 @@ boolean readSensor(double &temperature, double &humidity) {
   temperature = temperatureEvent.temperature;
   humidity = humidityEvent.relative_humidity;
 #endif
-  return !isnan(temperature) && !isnan(humidity);
+  return isfinite(temperature) && temperature >= -40.0 && temperature <= 125.0 &&
+         isfinite(humidity) && humidity >= 0.0 && humidity <= 100.0;
 }
 
 void startOta(void) {
@@ -903,7 +953,7 @@ boolean remoteControlAllowed(void) {
 boolean activationSensorAvailable(void) {
   double averageTemperature = 0.0;
   double averageHumidity = 0.0;
-  if (recentSensorAverage(averageTemperature, averageHumidity)) return true;
+  if (recentSensorAverage(averageTemperature, averageHumidity, SENSOR_WINDOW_MS)) return true;
   server.send(409, "text/plain", "Sin temperatura valida reciente: activacion rechazada");
   return false;
 }
@@ -925,7 +975,8 @@ boolean activationConfirmed(void) {
 // Sensor
 // ---------------------------------------------------------------------------
 
-boolean recentSensorAverage(double &averageTemperature, double &averageHumidity) {
+boolean recentSensorAverage(double &averageTemperature, double &averageHumidity,
+                            unsigned long windowMs) {
   double temperatureSum = 0.0;
   double humiditySum = 0.0;
   size_t valid = 0;
@@ -933,7 +984,7 @@ boolean recentSensorAverage(double &averageTemperature, double &averageHumidity)
 
   for (size_t i = 0; i < sensorSampleSize; ++i) {
     size_t index = (sensorSampleHead + SENSOR_SAMPLE_COUNT - sensorSampleSize + i) % SENSOR_SAMPLE_COUNT;
-    if (now - sensorSamples[index].timestamp <= SENSOR_WINDOW_MS) {
+    if (now - sensorSamples[index].timestamp <= windowMs) {
       temperatureSum += sensorSamples[index].temperature;
       humiditySum += sensorSamples[index].humidity;
       ++valid;
@@ -946,16 +997,52 @@ boolean recentSensorAverage(double &averageTemperature, double &averageHumidity)
   return true;
 }
 
-void addSensorSample(double temperature, double humidity) {
-  sensorSamples[sensorSampleHead] = {temperature, humidity, millis()};
+void addSensorSample(const SensorSample &sample) {
+  sensorSamples[sensorSampleHead] = sample;
   sensorSampleHead = (sensorSampleHead + 1) % SENSOR_SAMPLE_COUNT;
   if (sensorSampleSize < SENSOR_SAMPLE_COUNT) ++sensorSampleSize;
+}
+
+bool fitsSensorBaseline(const SensorSample &sample, double temperature, double humidity) {
+  return fabs(sample.temperature - temperature) <= SENSOR_OUTLIER_C &&
+         fabs(sample.humidity - humidity) <= SENSOR_OUTLIER_RH;
+}
+
+bool acceptSensorSample(const SensorSample &sample) {
+  double temperature, humidity;
+  if (recentSensorAverage(temperature, humidity, SENSOR_BASELINE_MS) &&
+      fitsSensorBaseline(sample, temperature, humidity)) {
+    sensorCandidateCount = 0;
+    addSensorSample(sample);
+    return true;
+  }
+
+  // Tres lecturas coherentes permiten adoptar un cambio real y arrancar sin
+  // tomar una primera lectura aislada como referencia.
+  for (size_t i = 0; i < sensorCandidateCount; ++i) {
+    const SensorSample &candidate = sensorCandidates[i];
+    if (sample.timestamp - candidate.timestamp > SENSOR_BASELINE_MS ||
+        !fitsSensorBaseline(sample, candidate.temperature, candidate.humidity)) {
+      sensorCandidateCount = 0;
+      break;
+    }
+  }
+  sensorCandidates[sensorCandidateCount++] = sample;
+  if (sensorCandidateCount < SENSOR_CONFIRM_COUNT) return false;
+
+  sensorSampleSize = 0;
+  for (size_t i = 0; i < sensorCandidateCount; ++i) {
+    addSensorSample(sensorCandidates[i]);
+  }
+  sensorCandidateCount = 0;
+  return true;
 }
 
 boolean updateFilteredSensor(void) {
   double averageTemperature = 0.0;
   double averageHumidity = 0.0;
-  boolean haveRecentAverage = recentSensorAverage(averageTemperature, averageHumidity);
+  boolean haveRecentAverage = recentSensorAverage(averageTemperature, averageHumidity,
+                                                 SENSOR_WINDOW_MS);
 
   if (lastSensorReadMs != 0 && millis() - lastSensorReadMs < SENSOR_SAMPLE_MS) {
     if (haveRecentAverage) {
@@ -969,14 +1056,14 @@ boolean updateFilteredSensor(void) {
   double measuredTemperature, measuredHumidity;
 
   if (!readSensor(measuredTemperature, measuredHumidity)) {
+    sensorCandidateCount = 0;
     Serial.println("Sensor read failed; using the last-minute average");
-  } else if (haveRecentAverage && fabs(measuredTemperature - averageTemperature) > SENSOR_OUTLIER_C) {
-    Serial.println("Sensor temperature outlier discarded");
-  } else {
-    addSensorSample(measuredTemperature, measuredHumidity);
-    haveRecentAverage = recentSensorAverage(averageTemperature, averageHumidity);
+  } else if (acceptSensorSample({measuredTemperature, measuredHumidity, lastSensorReadMs})) {
+    haveRecentAverage = recentSensorAverage(averageTemperature, averageHumidity, SENSOR_WINDOW_MS);
     Serial.printf("Setpoint %.1f C  Temperature %.1f C  Humidity %.1f %%\r\n", temp, measuredTemperature,
                   measuredHumidity);
+  } else {
+    Serial.println("Sensor sample pending confirmation");
   }
 
   if (!haveRecentAverage) return false;
@@ -988,18 +1075,6 @@ boolean updateFilteredSensor(void) {
 // ---------------------------------------------------------------------------
 // Salidas
 // ---------------------------------------------------------------------------
-
-uint8_t energisedCoils(void) {
-  return (compressorOn ? 1 : 0) + (heatingOn ? 1 : 0) + (fanOn ? 1 : 0);
-}
-
-// Red de seguridad: calefaccion y compresor jamas a la vez, y nunca mas de
-// MAX_ENERGISED_COILS bobinas activas. Si se incumple, todo a OFF.
-void enforceCoilBudget(void) {
-  if ((compressorOn && heatingOn) || energisedCoils() > MAX_ENERGISED_COILS) {
-    allOutputsOffImmediate();
-  }
-}
 
 uint16_t protectionRemainingSeconds(void) {
   const unsigned long elapsed = millis() - lastThermalChangeMs;
@@ -1022,69 +1097,40 @@ void allOutputsOffImmediate(void) {
   if (thermalWasOn) lastThermalChangeMs = millis();
 }
 
-void setCompressorOn(void) {
-  if (heatingOn) {
-    setHeatingOff();
+// Peticiones de web, pantalla y AUTO. HEAT en 7007 requiere tambien el borne 4.
+void updateDemand(void) {
+  const double margin = marginTenths / 10.0;
+  const bool heat = heatingForcedOn ||
+      (!compressorForcedOn && !heatingForcedOff && t < temp - margin);
+  const bool cool = compressorForcedOn ||
+      (!heatingForcedOn && !compressorForcedOff && t > temp + margin);
+  if (heat && cool) {
+    allOutputsOffImmediate();
     return;
   }
-  if (compressorOn || !thermalChangeAllowed()) return;
-  setFanOn();
-  digitalWrite(COMPRESSOR_PIN, HIGH);
-  compressorOn = true;
-  lastThermalChangeMs = millis();
-}
-
-void setCompressorOff(void) {
-  if (!compressorOn) return;
-  // La espera anticiclo sólo limita el próximo encendido, nunca el apagado.
-  digitalWrite(COMPRESSOR_PIN, LOW);
-  compressorOn = false;
-  lastThermalChangeMs = millis();
-}
-
-void setHeatingOn(void) {
-  if (compressorOn) {
-    setCompressorOff();
+  const bool wantComp = cool || (EBERLE_7007 && heat);
+  if (compressorOn || heatingOn) {
+    // Cortar antes de invertir. La espera comienza en la parada real.
+    if (heatingOn != heat || compressorOn != wantComp || !fanOn)
+      allOutputsOffImmediate();
     return;
   }
-  if (heatingOn || !thermalChangeAllowed()) return;
-  setFanOn();
-  digitalWrite(HEATING_PIN, HIGH);
-  heatingOn = true;
-  lastThermalChangeMs = millis();
-}
-
-void setHeatingOff(void) {
-  if (!heatingOn) return;
-  // Una orden de apagado debe poder detener la carga inmediatamente.
-  digitalWrite(HEATING_PIN, LOW);
-  heatingOn = false;
-  lastThermalChangeMs = millis();
-}
-
-void setThermalOff(void) {
-  if (!compressorOn && !heatingOn) return;
-  digitalWrite(COMPRESSOR_PIN, LOW);
-  digitalWrite(HEATING_PIN, LOW);
-  compressorOn = false;
-  heatingOn = false;
-  lastThermalChangeMs = millis();
-}
-
-void setFanOn(void) {
-  if (fanOn || !thermalChangeAllowed()) return;
+  const bool extraFan = !EBERLE_7007 && !fanForcedOff &&
+      (t - temp >= 3 || t - temp <= -3 || (t - temp <= -1 && h > 65));
+  if (!heat && !cool && !fanForcedOn && !extraFan) {
+    digitalWrite(FAN_PIN, LOW);
+    fanOn = false;
+    return;
+  }
+  if (!thermalChangeAllowed()) return;
   digitalWrite(FAN_PIN, HIGH);
   fanOn = true;
-}
-
-void setFanOff(void) {
-  // Una orden forzada de apagado no vence la ventilacion requerida por una carga termica.
-  if (compressorOn || heatingOn) {
-    setFanOn();
-    return;
-  }
-  digitalWrite(FAN_PIN, LOW);
-  fanOn = false;
+  if (!heat && !cool) return;
+  digitalWrite(HEATING_PIN, heat ? HIGH : LOW);
+  digitalWrite(COMPRESSOR_PIN, wantComp ? HIGH : LOW);
+  heatingOn = heat;
+  compressorOn = wantComp;
+  lastThermalChangeMs = millis();
 }
 
 // ---------------------------------------------------------------------------
@@ -1131,14 +1177,14 @@ void handleRoot() {
 void handleStatus() {
   double roomTemperature = 0.0;
   double roomHumidity = 0.0;
-  const boolean sensorOk = recentSensorAverage(roomTemperature, roomHumidity);
+  const boolean sensorOk = recentSensorAverage(roomTemperature, roomHumidity, SENSOR_WINDOW_MS);
   const boolean powerIsOn = !readControlOff();
   const char *mode = "auto";
   if (heatingForcedOn) mode = "heat";
   else if (compressorForcedOn) mode = "cool";
   else if (fanForcedOn && heatingForcedOff && compressorForcedOff) mode = "fan";
   String json;
-  json.reserve(560);
+  json.reserve(704);
   json += F("{\"power_on\":");
   json += powerIsOn ? "true" : "false";
   json += F(",\"sensor_ok\":");
@@ -1159,6 +1205,18 @@ void handleStatus() {
   json += String(protectionMinutes);
   json += F(",\"margin_tenths\":");
   json += String(marginTenths);
+  json += F(",\"eberle_7007\":");
+  json += EBERLE_7007 ? "true" : "false";
+  json += F(",\"dwin_rx_bytes\":");
+  json += String(dwinRxBytes);
+  json += F(",\"dwin_key_frames\":");
+  json += String(dwinKeyFrames);
+  json += F(",\"dwin_last_key\":");
+  json += String(lastDwinKey);
+#if DWIN_IDLE_PAGES
+  json += F(",\"dwin_page_requested\":");
+  json += String(idlePage);
+#endif
   json += F(",\"timer_supported\":");
   json += USE_ONOFF_SWITCH ? "false" : "true";
   json += F(",\"timer_action\":\"");
