@@ -1,5 +1,7 @@
 # Rev C: 84 × 84 mm con conector FPC para la DWIN 4" sin carcasa
 
+[English](REV_C_EN.md) · [Español](REV_C.md)
+
 Actualizado: 2026-10-21. **No pedir ni pagar todavía**: faltan las comprobaciones
 de la última sección. La Rev B (`REV_B.md`) se conserva tal cual como alternativa.
 

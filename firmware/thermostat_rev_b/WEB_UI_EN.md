@@ -1,0 +1,31 @@
+# Thermostat web interface and API
+
+[English](WEB_UI_EN.md) · [Español](WEB_UI.md)
+
+Open the NodeMCU's IP address in a browser. The ESP8266 serves the UI at
+`/` from `web_ui.h` and refreshes the status every three seconds. Use a
+trusted local network and keep port 80 off the public Internet. The server
+has no HTTP authentication.
+
+| Operation | Request |
+|---|---|
+| Read status | `GET /api/status` |
+| Set target temperature | `GET /temp?temp=22.5` (15–30 °C) |
+| Turn on or off | `GET /power?on=true` or `on=false` |
+| Select mode | `POST /api/mode` with `mode=auto\|heat\|cool\|fan` |
+| Return the fan to automatic control | `GET /fan?fan=auto` |
+| Request manual fan | `GET /fan?fan=true&confirm=true` |
+| Save settings | `POST /api/settings` with `protection_minutes=5&margin_tenths=5` |
+| Set or cancel timer | `POST /api/timer` with `action=on&minutes=30`, `action=off&minutes=30`, or `action=cancel` |
+
+Send POST parameters as `application/x-www-form-urlencoded`. Forced
+modes require `confirm=true` and a recent sensor reading. The web UI asks for confirmation before scheduling a turn-on.
+The timer accepts 1–1440 minutes. Protection can be set to 5–30 minutes and the
+AUTO margin to 0.1–3.0 °C. Both settings persist after a reboot. The timer
+is cleared by a reboot or a manual power command.
+
+Status includes `power_on`, `sensor_ok`, `room_temp`, `humidity`,
+`setpoint`, `mode`, `wait_seconds`, `clock` and `outputs`. A stale
+sensor reading sets `sensor_ok` to false and reports null temperature
+and humidity. `mode` reports the request and `outputs` reports the
+commanded relay states, which can differ during a protection wait.

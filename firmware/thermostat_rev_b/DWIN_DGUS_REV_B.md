@@ -1,5 +1,7 @@
 # Pantalla DWIN (DGUS II, T5L) – mapa de variables para la Rev B
 
+[English](DWIN_DGUS_REV_B_EN.md) · [Español](DWIN_DGUS_REV_B.md)
+
 El firmware (`thermostat_rev_b.ino`) habla con la pantalla por UART a **115 200 baudios
 8N1** (`DWIN_BAUD`; si se cambia en `T5L_CFG.CFG`, compilar con `-DDWIN_BAUD=…`).
 

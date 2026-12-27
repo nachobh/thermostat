@@ -1,5 +1,7 @@
 # Interfaz web del termostato
 
+[English](WEB_UI_EN.md) · [Español](WEB_UI.md)
+
 La página `/` la sirve el propio NodeMCU desde `web_ui.h` (flash/PROGMEM). No
 necesita SPIFFS, CDN ni un segundo servidor. Se adapta a móvil y escritorio y
 actualiza el estado cada tres segundos.
@@ -51,3 +53,14 @@ endpoints de control anteriores siguen aceptando sus parámetros originales.
 
 La web y la API no tienen autenticación: usarlas solo en una red local de
 confianza, sin publicar el puerto 80 en Internet.
+
+## Ajustes y temporizador
+
+- `POST /api/settings` acepta `protection_minutes` (5–30 minutos) y
+  `margin_tenths` (1–30 décimas de grado). Ambos se conservan al reiniciar.
+- `POST /api/timer` admite `action=on` o `action=off` con `minutes`
+  (1–1440), y `action=cancel` para cancelar. La web pide confirmación
+  al programar un encendido. El temporizador se borra al reiniciar o
+  al dar una orden manual de encendido o apagado.
+- Los parámetros de estas peticiones POST se envían como
+  `application/x-www-form-urlencoded`.

@@ -1,5 +1,7 @@
 # Comparar las fuentes de 5 V de la Rev C
 
+[English](POWER_SUPPLY_TESTS_EN.md) · [Español](PRUEBAS_FUENTES_5V.md)
+
 El termostato ya funciona con un cargador USB. Hay cinco fuentes candidatas de 230 V CA a 5 V CC, anunciadas como 2 A. El objetivo es elegir la más compacta que tenga aislamiento documentado, mantenga la tensión con el consumo real y se pueda montar con la ventilación y las separaciones requeridas. La caja v10 mide 89,6 × 89,6 × 29,15 mm por fuera. Cuenta también el espacio de los conectores, los cables y el aislamiento. Mantén la fuente alejada del SHT40 para evitar que su calor falsee la temperatura ambiente.
 
 ## Banco sencillo para 5 V CC

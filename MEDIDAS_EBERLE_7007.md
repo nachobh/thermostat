@@ -1,5 +1,7 @@
 # Eberle 17225 7007 · Continuidad comunicada en banco
 
+[English](EBERLE_7007_BENCH_EN.md) · [Español](MEDIDAS_EBERLE_7007.md)
+
 Referencia en el borne 5. Sí indica pitido, sin resistencia anotada.
 Confirmar que durante la prueba quedaron los cinco cables externos separados.
 

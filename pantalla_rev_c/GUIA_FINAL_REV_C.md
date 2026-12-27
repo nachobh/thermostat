@@ -1,5 +1,7 @@
 # Termostato Rev C. Actualizar la pantalla DWIN
 
+[English](REV_C_DISPLAY_EN.md) · [Español](GUIA_FINAL_REV_C.md)
+
 La prueba 08 confirmó que la fuente ASCII y los tamaños pequeños funcionan con
 la biblioteca de fondos 24 y la biblioteca de modos 28. Usa esos ID en esta
 pantalla de 8 MiB. Los ID 32 y 40 se usaron en pruebas anteriores y pueden
