@@ -32,7 +32,19 @@ def display_file(data):
     if len(modes) != 1 or modes[0][20] != 28:
         raise ValueError('La página 00 necesita un Variable Icon en VP 1004 con biblioteca 28')
     controls.remove(modes[0])
-    return data[:start] + modes[0] + b''.join(controls) + data[end:]
+    output = bytearray(data[:start] + modes[0] + b''.join(controls) + data[end:])
+    page = 16 + 2 * 8
+    idle_start = int.from_bytes(data[page + 1:page + 4], 'big')
+    idle_end = int.from_bytes(data[page + 4:page + 8], 'big')
+    if not end <= idle_start <= idle_end <= len(data) or idle_end - idle_start != data[page] * 32:
+        raise ValueError('Página 02 inválida en 14ShowFile.bin')
+    for pos in range(idle_start, idle_end, 32):
+        if output[pos:pos + 2] == bytes.fromhex('5a10') and output[pos + 6:pos + 8] == bytes.fromhex('100e'):
+            struct.pack_into('>HH', output, pos + 8, 13, 54)
+            output[pos + 15] = 32
+            output[pos + 17] = 4
+            output[pos + 18] = 0
+    return bytes(output)
 
 
 def touch_file(data):
@@ -58,6 +70,8 @@ def main():
     files = {}
     for name, images in [('24_fondo.ICL', 10), ('28_modos.ICL', 5)]:
         files[name] = (project / name).read_bytes()
+        if name == '24_fondo.ICL' and len(files[name]) > 14 and files[name][14] == 10:
+            images = 11
         validate_icl(files[name], name, images, max_blocks=4)
     if not args.solo_fondos:
         cfg = (project / 'T5LCFG.CFG').read_bytes()

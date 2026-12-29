@@ -253,3 +253,19 @@ En /api/status, dwin_page_requested indica la página solicitada sin confirmar
 su representación. dwin_rx_bytes incluye respuestas automáticas. Para comprobar
 pulsaciones usa dwin_key_frames y dwin_last_key (decimal). ON/OFF vale 32,
 + y − valen 1 y 2, AUTO a VENT valen 16 a 19, despertar vale 48 y fotos 49.
+
+## Fecha y confirmación de arranque en DGUS
+
+En la página 02 usa tres controles Data Variable Display con fuente 0 y
+sin decimales. El año (VP 100E) usa **4 enteros** a tamaño 32 en X 13, Y 54.
+Mes (100D) y día (100C) usan dos enteros cada uno. Conserva las barras impresas
+en el PNG. El empaquetador ajusta el control de año en la salida si el
+proyecto conserva el de dos cifras. Regenera `24_fondo.ICL` si has editado
+`02_fondo.png`. No hace falta reinstalar la fuente.
+
+Para el diálogo opcional añade una página 10 al ICL 24. Mantén las
+diapositivas en 03–09. Añade dos Return Key Code con subida automática
+en VP 2000, tecla 0034 para confirmar y 0035 para cancelar. Desactiva el
+cambio de página local. Carga la pantalla antes de compilar el NodeMCU
+con `-DDWIN_FORCE_POPUP=1`. Desde la web ya está disponible la misma
+confirmación sin cambios en la DWIN. La espera mínima sigue siendo de 5 min.
