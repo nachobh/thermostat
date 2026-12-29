@@ -58,7 +58,7 @@ They use the configured setpoint and margin and allow just one direction of
 thermal demand. The existing HEAT and COOL modes still request forced operation.
 DWIN keys 0015 and 0016 select seasonal AUTO. VP 100F is 1 for AUTO heat, 2
 for AUTO cool and 0 otherwise. VP 1004 still shows AUTO for both seasonal
-modes. Switching power off clears the mode.
+modes. The AUTO preference survives power commands and reboots. Forced modes are cleared at power-off.
 
 ## Confirmed early start
 

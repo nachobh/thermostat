@@ -286,6 +286,7 @@ constexpr uint32_t SETTINGS_MAGIC = 0x54525331;  // "TRS1"
 constexpr int SETTINGS_OFFSET = sizeof(StoredSetpoint);
 
 constexpr size_t CALIBRATION_OFFSET = SETTINGS_OFFSET + sizeof(StoredSettings) + sizeof(WeeklySchedule);
+constexpr size_t AUTO_SEASON_OFFSET = CALIBRATION_OFFSET + sizeof(TemperatureCalibration);
 
 void setup() {
   // Fijar el latch antes de habilitar las salidas reduce pulsos durante el boot.
@@ -657,12 +658,11 @@ void handleKey(uint16_t key) {
       changeSetpoint(temp - SETPOINT_STEP_C);
       break;
     case KEY_MODE_AUTO:
-      clearForcedModes();
+      if (saveAutoSeason(AUTO_BOTH)) clearForcedModes();
       break;
     case KEY_AUTO_HEAT:
     case KEY_AUTO_COOL:
-      clearForcedModes();
-      autoSeason = key == KEY_AUTO_HEAT ? AUTO_HEAT_ONLY : AUTO_COOL_ONLY;
+      if (saveAutoSeason(key == KEY_AUTO_HEAT ? AUTO_HEAT_ONLY : AUTO_COOL_ONLY)) clearForcedModes();
       break;
     case KEY_MODE_HEAT:
       if (!sensorAvailable) break;
@@ -706,7 +706,9 @@ void changeSetpoint(double requested) {
 }
 
 void loadSetpoint(void) {
-  EEPROM.begin(CALIBRATION_OFFSET + sizeof(TemperatureCalibration));
+  EEPROM.begin(AUTO_SEASON_OFFSET + 1);
+  const uint8_t storedSeason = EEPROM.read(AUTO_SEASON_OFFSET);
+  if (storedSeason <= AUTO_COOL_ONLY) autoSeason = static_cast<AutoSeason>(storedSeason);
   TemperatureCalibration calibration;
   EEPROM.get(CALIBRATION_OFFSET, calibration);
   if (calibration.magic == CALIBRATION_MAGIC && calibration.tenths >= -50 && calibration.tenths <= 50)
@@ -823,6 +825,10 @@ void setAuto()
 {
   boolean autoMode = server.arg(String("auto")).equals("true");
   if (autoMode) {
+    if (!saveAutoSeason(AUTO_BOTH)) {
+      server.send(500, "text/plain", "No se pudo guardar AUTO");
+      return;
+    }
     clearForcedModes();
     server.send(200, "text/plain", String("Establecido modo auto"));
   } else {
@@ -1049,8 +1055,13 @@ void setMode()
 {
   String mode = server.arg("mode");
   if (mode == "auto" || mode == "auto_heat" || mode == "auto_cool") {
+    const AutoSeason requested = mode == "auto_heat" ? AUTO_HEAT_ONLY :
+        mode == "auto_cool" ? AUTO_COOL_ONLY : AUTO_BOTH;
+    if (!saveAutoSeason(requested)) {
+      server.send(500, "text/plain", "No se pudo guardar AUTO");
+      return;
+    }
     clearForcedModes();
-    autoSeason = mode == "auto_heat" ? AUTO_HEAT_ONLY : mode == "auto_cool" ? AUTO_COOL_ONLY : AUTO_BOTH;
     server.send(200, "text/plain", "Modo automatico");
     return;
   }
@@ -1063,8 +1074,18 @@ void setMode()
   server.send(200, "text/plain", "Modo solicitado");
 }
 
+bool saveAutoSeason(AutoSeason requested) {
+  if (autoSeason == requested) return true;
+  EEPROM.write(AUTO_SEASON_OFFSET, requested);
+  if (!EEPROM.commit()) {
+    EEPROM.write(AUTO_SEASON_OFFSET, autoSeason);
+    return false;
+  }
+  autoSeason = requested;
+  return true;
+}
+
 void clearForcedModes(void) {
-  autoSeason = AUTO_BOTH;
   fanForcedOn = false;
   fanForcedOff = false;
   heatingForcedOn = false;

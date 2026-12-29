@@ -94,7 +94,7 @@ Usan la consigna y el margen configurados y limitan la demanda a un solo sentido
 CALOR y FRÍO conservan la activación forzada. Las teclas DWIN 0015 y 0016 eligen
 los AUTO estacionales. VP 100F vale 1 en AUTO calor, 2 en AUTO frío y 0 en
 los demás casos. VP 1004 sigue mostrando AUTO en ambos modos.
-El apagado borra el modo.
+La preferencia de AUTO se conserva al apagar y reiniciar. Los modos forzados se borran al apagar.
 
 ## Adelantar el arranque con confirmación
 
