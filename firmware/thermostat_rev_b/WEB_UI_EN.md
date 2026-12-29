@@ -29,3 +29,14 @@ Status includes `power_on`, `sensor_ok`, `room_temp`, `humidity`,
 sensor reading sets `sensor_ok` to false and reports null temperature
 and humidity. `mode` reports the request and `outputs` reports the
 commanded relay states, which can differ during a protection wait.
+
+## Firmware updates over Wi-Fi
+
+Set a unique `OTA_PASSWORD` in local `Secrets.h` and upload once by USB if the current
+build has OTA disabled. Check `ota_enabled` in `/api/status`. On the same trusted
+LAN, select the network port for the thermostat in Arduino IDE and upload the
+same Rev C build profile. Use the actual IP if mDNS discovery is unavailable
+and keep USB accessible for recovery. OTA stops all relays and restarts the
+protection wait after a failed transfer or reboot. Perform the first test with
+J20 disconnected. OTA updates the NodeMCU firmware. The DWIN uses microSD.
+See the [ESP8266 OTA documentation](https://arduino-esp8266.readthedocs.io/en/latest/ota_updates/readme.html).

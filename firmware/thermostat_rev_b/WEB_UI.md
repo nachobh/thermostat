@@ -64,3 +64,14 @@ confianza, sin publicar el puerto 80 en Internet.
   al dar una orden manual de encendido o apagado.
 - Los parámetros de estas peticiones POST se envían como
   `application/x-www-form-urlencoded`.
+
+## Actualizaciones por Wi-Fi
+
+Define `OTA_PASSWORD` en el `Secrets.h` local y graba por USB una primera vez si
+la versión instalada tiene OTA desactivada. Comprueba `ota_enabled` en
+`/api/status`. Desde la misma red local de confianza, selecciona el puerto de
+red del termostato en Arduino IDE y sube con el mismo perfil de compilación de
+la Rev C. Usa la IP si falla mDNS y conserva acceso al USB para recuperación.
+Al comenzar la actualización se apagan los relés. La espera se reinicia si la
+transferencia falla o el equipo reinicia. Haz la primera prueba con J20 libre.
+OTA actualiza el NodeMCU. La DWIN se actualiza por microSD.

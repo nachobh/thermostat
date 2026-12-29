@@ -877,7 +877,11 @@ void startOta(void) {
   ArduinoOTA.setPassword(OTA_PASSWORD);
 #endif
   // Durante una actualizacion, todas las cargas fuera.
-  ArduinoOTA.onStart([]() { allOutputsOffImmediate(); });
+  ArduinoOTA.onStart([]() {
+    allOutputsOffImmediate();
+    lastThermalChangeMs = millis();
+  });
+  ArduinoOTA.onError([](ota_error_t) { lastThermalChangeMs = millis(); });
   ArduinoOTA.begin();
 }
 
@@ -1187,6 +1191,12 @@ void handleStatus() {
   json.reserve(704);
   json += F("{\"power_on\":");
   json += powerIsOn ? "true" : "false";
+  json += F(",\"ota_enabled\":");
+#ifdef OTA_PASSWORD
+  json += "true";
+#else
+  json += "false";
+#endif
   json += F(",\"sensor_ok\":");
   json += sensorOk ? "true" : "false";
   json += F(",\"room_temp\":");
