@@ -17,3 +17,11 @@ Events include relay transitions (`outputs` bits 0 compressor, 1 heat,
 6 auto cool), setpoint in tenths of °C, key codes, explicit power commands,
 scheduled power actions and confirmed early starts. The payload includes
 device UTC epoch (zero when unknown) and the number of dropped entries.
+
+
+On Apache hosts without PHP-FPM, deploy `receive.py` instead. Set the CGI
+handler only for the chosen random filename, enable `CGIPassAuth On` and
+limit request bodies to 256 bytes. Use the same keys in JSON at
+`/etc/thermostat-event-log/config.json`. Enable CGI execution for that
+file and verify HTTP 405 for GET, 401 without a bearer token, 400 for an
+invalid event and 204 for an authorized valid event.

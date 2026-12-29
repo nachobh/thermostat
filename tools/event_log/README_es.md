@@ -16,3 +16,10 @@ Los eventos incluyen cambios de relé (`outputs` bits 0 compresor, 1 calor,
 5 auto calor, 6 auto frío), consigna en décimas de grado, teclas y órdenes de
 encendido, programación y adelanto. El envío incluye el instante UTC del
 dispositivo (0 si se desconoce) y el número de entradas descartadas.
+
+
+En Apache sin PHP-FPM usa `receive.py` como CGI para el nombre aleatorio
+elegido. Activa `CGIPassAuth On` y limita el cuerpo a 256 bytes en esa ruta.
+Usa las mismas claves en JSON en `/etc/thermostat-event-log/config.json`.
+Habilita la ejecución CGI para ese archivo y comprueba HTTP 405 por GET,
+401 sin token, 400 con evento inválido y 204 con un evento válido autorizado.
