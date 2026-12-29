@@ -2,6 +2,10 @@
 
 [English](POWER_SUPPLY_TESTS_EN.md) · [Español](PRUEBAS_FUENTES_5V.md)
 
+For the installed Rev C, the Samsung USB charger marked 5 V / 2 A gave
+the most stable results in the user's comparison. Keep the charger intact
+and use it as an external supply.
+
 Compare the five candidate 5 V supplies at the same loads using a multimeter.
 Among units with documented isolation and adequate ventilation, compare the
 voltage drop, temperature rise and installed dimensions. Leave room for
