@@ -457,7 +457,7 @@ void updateIdleDisplay(void) {
     showDwinPage(PAGE_HOME);
   } else if (idlePage == PAGE_HOME && now - lastTouchMs >= DISPLAY_IDLE_MS) {
     showDwinPage(PAGE_IDLE);
-  } else if (idlePage >= PAGE_SLIDE_FIRST && now - lastPageChangeMs >= DISPLAY_SLIDE_MS) {
+  } else if (idlePage >= PAGE_SLIDE_FIRST && idlePage <= PAGE_SLIDE_LAST && now - lastPageChangeMs >= DISPLAY_SLIDE_MS) {
     showDwinPage(idlePage == PAGE_SLIDE_LAST ? PAGE_SLIDE_FIRST : idlePage + 1);
   }
 }

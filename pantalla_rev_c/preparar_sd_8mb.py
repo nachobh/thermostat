@@ -33,17 +33,24 @@ def display_file(data):
         raise ValueError('La página 00 necesita un Variable Icon en VP 1004 con biblioteca 28')
     controls.remove(modes[0])
     output = bytearray(data[:start] + modes[0] + b''.join(controls) + data[end:])
-    page = 16 + 2 * 8
-    idle_start = int.from_bytes(data[page + 1:page + 4], 'big')
-    idle_end = int.from_bytes(data[page + 4:page + 8], 'big')
-    if not end <= idle_start <= idle_end <= len(data) or idle_end - idle_start != data[page] * 32:
-        raise ValueError('Página 02 inválida en 14ShowFile.bin')
-    for pos in range(idle_start, idle_end, 32):
-        if output[pos:pos + 2] == bytes.fromhex('5a10') and output[pos + 6:pos + 8] == bytes.fromhex('100e'):
+    # DGUS omits the effect background from this table. Identify the idle
+    # page by its date controls instead of assuming row 02 is page 02.
+    date_vps = {0x100C, 0x100D, 0x100E}
+    for page in range(24, 16 + 8 * int.from_bytes(data[8:10], 'big'), 8):
+        idle_start = int.from_bytes(data[page + 1:page + 4], 'big')
+        idle_end = int.from_bytes(data[page + 4:page + 8], 'big')
+        if not end <= idle_start <= idle_end <= len(data) or idle_end - idle_start != data[page] * 32:
+            raise ValueError('Tabla de páginas inválida en 14ShowFile.bin')
+        numbers = {int.from_bytes(data[pos + 6:pos + 8], 'big'): pos
+                   for pos in range(idle_start, idle_end, 32)
+                   if data[pos:pos + 2] == bytes.fromhex('5a10')}
+        if date_vps <= numbers.keys():
+            pos = numbers[0x100E]
             struct.pack_into('>HH', output, pos + 8, 13, 54)
             output[pos + 15] = 32
             output[pos + 17] = 4
             output[pos + 18] = 0
+            break
     return bytes(output)
 
 
