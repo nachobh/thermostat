@@ -17,6 +17,20 @@ por I²C y una caja v10. El propio NodeMCU sirve la interfaz web.
 | Relés y perfil Eberle | [Mediciones de banco](MEDIDAS_EBERLE_7007.md) |
 | Elegir una fuente de 5 V | [Banco de resistencias](PRUEBAS_FUENTES_5V.md) |
 
+## Carcasa y archivos de fabricación
+
+La carcasa vigente de la Rev C es la **v10**. Puedes revisar el [render 3D interactivo](carcasa/render_v10.html), la [vista isométrica](carcasa/render_v10_iso.png), el [despiece](carcasa/render_v10_despiece.png), la [vista de la cara de pantalla](carcasa/render_v10_cara_pantalla.png) y la [vista trasera sin carcasa](carcasa/render_v10_trasera_sin_caja.png). También se conservan los renders interactivos de versiones anteriores: [v2](carcasa/render_v2.html), [v3](carcasa/render_v3.html), [v4](carcasa/render_v4.html), [v5](carcasa/render_v5.html), [v6](carcasa/render_v6.html), [v7](carcasa/render_v7.html), [v8](carcasa/render_v8.html) y [v9](carcasa/render_v9.html). El generador y el esquema de cotas están en [`carcasa/`](carcasa/). Los STL están organizados en carpetas `carcasa/stl*` por versión; consulta el `LEEME.md` de cada carpeta antes de imprimir. Actualmente los archivos v10 incluyen el diseño y los renders, pero no un paquete STL v10.
+
+Los diseños y archivos de fabricación de PCB están agrupados por revisión en [`pcbway/`](pcbway/):
+
+| Placa | Guía y archivos de fabricación |
+|---|---|
+| Rev C | [Guía de archivos para subir a PCBWay](pcbway/thermostat_rev_c/PARA_SUBIR_PCBWAY/LEEME.md) · [notas de diseño y pedido](pcbway/thermostat_rev_c/LEEME_PEDIDO.md) · ZIP Gerber, BOM, centroides, plano de montaje y vistas de la placa en la misma carpeta |
+| Rev B | [Instrucciones de pedido](pcbway/thermostat_rev_b/LEEME_PEDIDO.md) · ZIP Gerber, BOM, centroides y vistas de la placa en la misma carpeta |
+| Rev A universal | [Guía antes de pedir](pcbway/thermostat_universal_rev_a/LEEME_ANTES_DE_PEDIR.md) · Gerbers, BOM e instrucciones de montaje en la misma carpeta |
+
+Para preparar un pedido, usa la guía de la revisión correspondiente. El diseño editable de Fritzing y el paquete Gerber que se envía al fabricante son archivos distintos.
+
 La Rev C tiene tres relés en placa y un conector FPC para la DWIN. Haz las
 pruebas en banco con J20 desconectado de la red. Consulta la guía de hardware
 para el montaje de la barrera aislante y la revisión de la instalación.

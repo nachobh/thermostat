@@ -29,7 +29,18 @@ qualified electrician inspect the barrier, wiring and protections before
 energizing J20. Bench-test with J20 free and use a single supply at a time.
 
 The editable design is `thermostat_rev_c.fzz`. Fabrication files, BOM and
-assembly references are under `pcbway/thermostat_rev_c/`. SMD components go
-on the underside and through-hole components on the top. The [Spanish design
-notes](REV_C.md) contain the detailed mechanical dimensions, geometric
-checks and original fabrication checklist.
+assembly references are under [`pcbway/thermostat_rev_c/`](pcbway/thermostat_rev_c/).
+Use the [PCBWay upload guide](pcbway/thermostat_rev_c/PARA_SUBIR_PCBWAY/LEEME.md)
+to identify the Gerber ZIP, BOM, centroid files and assembly drawing. SMD
+components go on the underside and through-hole components on the top.
+
+The enclosure source and render assets are under [`carcasa/`](carcasa/).
+The current v10 design can be reviewed in its [interactive 3D render](carcasa/render_v10.html),
+[isometric view](carcasa/render_v10_iso.png), [exploded view](carcasa/render_v10_despiece.png),
+[screen-side view](carcasa/render_v10_cara_pantalla.png) and
+[rear view without the enclosure](carcasa/render_v10_trasera_sin_caja.png).
+The v10 generator and dimension drawing are `build_carcasa_v10.py` and
+`esquema_v10.svg`. STL exports in `carcasa/stl*` belong to separately
+versioned enclosure iterations; read the matching `LEEME.md` before printing.
+The [Spanish design notes](REV_C.md) contain detailed mechanical dimensions,
+geometric checks and the fabrication checklist.

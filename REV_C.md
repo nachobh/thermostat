@@ -57,7 +57,8 @@ de la última sección. La Rev B (`REV_B.md`) se conserva tal cual como alternat
 | BOM / centroides | `pcbway/thermostat_rev_c/pcbway/`, `.../jlcpcb/`, `BOM_MANUAL_ES.csv` (J6 con capa «Bottom») |
 | Esquema y vistas | `pcbway/thermostat_rev_c/ESQUEMA_REV_C.svg/png`, `VERIFICACION_TOP/BOTTOM.png` |
 | Firmware | `firmware/thermostat_rev_b/thermostat_rev_b.ino` (común a B y C) |
-| Caja v10 | `carcasa/build_carcasa_v10.py` → `render_v10.html`, `esquema_v10.svg` |
+| Caja v10 | [`carcasa/build_carcasa_v10.py`](carcasa/build_carcasa_v10.py), [`esquema_v10.svg`](carcasa/esquema_v10.svg), [render 3D](carcasa/render_v10.html), [isométrico](carcasa/render_v10_iso.png), [despiece](carcasa/render_v10_despiece.png), [cara de pantalla](carcasa/render_v10_cara_pantalla.png), [trasera sin caja](carcasa/render_v10_trasera_sin_caja.png) |
+| Archivos para fabricar la PCB Rev C | [Guía de subida a PCBWay](pcbway/thermostat_rev_c/PARA_SUBIR_PCBWAY/LEEME.md), [notas de pedido](pcbway/thermostat_rev_c/LEEME_PEDIDO.md), Gerber ZIP, BOM, centroides y plano de montaje en `pcbway/thermostat_rev_c/` |
 
 ## Firmware
 
@@ -94,6 +95,8 @@ Compila (2026-10-21, core ESP8266 3.1.2) en dos variantes:
 ## Caja v10
 
 89,6 × 89,6 × **29,15 mm**: el mismo frente que la v9 y 2 mm más de fondo, para el conector, el FPC doblado y la lámina. Cristal blanco con el marco de la caja en blanco. Cápsula del SHT40 de **20 × 20 × 3 mm** bajo la pared inferior, con paredes de 0,6 mm: el módulo SHT40 debe medir ≤ 18,8 × 18,8 × 1,8 mm, es decir, un módulo mini de unos 10 × 10 mm sin pines soldados. Sin agujero USB. Sin interferencias en el modelo.
+
+El render interactivo y las vistas exportadas de v10 están enlazados en la tabla de ficheros. Las carpetas `carcasa/stl*` contienen exportaciones de versiones concretas; el STL de una versión anterior no corresponde automáticamente a la geometría v10.
 
 ## Pendiente antes de pedir
 
