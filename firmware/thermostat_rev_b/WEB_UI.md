@@ -95,3 +95,15 @@ CALOR y FRÍO conservan la activación forzada. Las teclas DWIN 0015 y 0016 elig
 los AUTO estacionales. VP 100F vale 1 en AUTO calor, 2 en AUTO frío y 0 en
 los demás casos. VP 1004 sigue mostrando AUTO en ambos modos.
 El apagado borra el modo.
+
+## Adelantar el arranque con confirmación
+
+Cuando se han configurado más de cinco minutos, la web permite saltar el
+tiempo adicional tras cumplir el mínimo de cinco minutos.
+`POST /api/force-start` recibe `confirm=true`. Actúa una vez sobre la demanda
+existente y exige sensor válido y termostato encendido.
+La página DWIN 10 opcional ofrece la misma confirmación al pulsar otra vez
+AUTO, CALOR o FRÍO ya seleccionado. Activa `-DDWIN_FORCE_POPUP=1` al compilar
+solo después de cargar esa página. Usa VP 2000, teclas 0034 para confirmar y
+0035 para cancelar, auto-upload y sin cambio de página local. Vuelve a inicio
+automáticamente a los 15 segundos.

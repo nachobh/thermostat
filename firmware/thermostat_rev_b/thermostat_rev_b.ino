@@ -154,9 +154,15 @@ enum DwinKey : uint16_t {
   KEY_DISPLAY_SLIDES = 0x0031,
   KEY_DISPLAY_ACTIVITY = 0x0032,
   KEY_DISPLAY_IDLE = 0x0033,
+  KEY_FORCE_CONFIRM = 0x0034,
+  KEY_FORCE_CANCEL = 0x0035,
 };
 
 #if DWIN_IDLE_PAGES
+#ifndef DWIN_FORCE_POPUP
+#define DWIN_FORCE_POPUP 0
+#endif
+constexpr uint16_t PAGE_FORCE_CONFIRM = 10;
 constexpr unsigned long DISPLAY_IDLE_MS = 60000UL;
 constexpr unsigned long DISPLAY_SLIDE_MS = 10000UL;
 constexpr uint16_t PAGE_HOME = 0;
@@ -312,6 +318,7 @@ void setup() {
   server.on("/", handleRoot);
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/mode", HTTP_POST, setMode);
+  server.on("/api/force-start", HTTP_POST, forceStartHttp);
   server.on("/api/settings", HTTP_POST, setSettings);
   server.on("/api/timer", HTTP_POST, setTimer);
   server.on("/api/schedule", HTTP_GET, getSchedule);
@@ -415,7 +422,10 @@ void showDwinPage(uint16_t page) {
 
 void updateIdleDisplay(void) {
   const unsigned long now = millis();
-  if (idlePage == PAGE_HOME && now - lastTouchMs >= DISPLAY_IDLE_MS) {
+  if (idlePage == PAGE_FORCE_CONFIRM && now - lastPageChangeMs >= 15000UL) {
+    lastTouchMs = now;
+    showDwinPage(PAGE_HOME);
+  } else if (idlePage == PAGE_HOME && now - lastTouchMs >= DISPLAY_IDLE_MS) {
     showDwinPage(PAGE_IDLE);
   } else if (idlePage >= PAGE_SLIDE_FIRST && now - lastPageChangeMs >= DISPLAY_SLIDE_MS) {
     showDwinPage(idlePage == PAGE_SLIDE_LAST ? PAGE_SLIDE_FIRST : idlePage + 1);
@@ -548,6 +558,33 @@ void setPowerOn(boolean on) {
 void handleDwinKey(uint16_t key) {
 #if DWIN_IDLE_PAGES
   lastTouchMs = millis();
+#if DWIN_FORCE_POPUP
+  if (idlePage == PAGE_FORCE_CONFIRM) {
+    if (key == KEY_FORCE_CONFIRM) {
+      if (millis() - lastPageChangeMs < 15000UL) tryEarlyStart();
+      showDwinPage(PAGE_HOME);
+    } else if (key == KEY_FORCE_CANCEL || key == KEY_DISPLAY_WAKE) {
+      showDwinPage(PAGE_HOME);
+    }
+    return;
+  }
+  static uint16_t previous = 0;
+  static unsigned long previousMs = 0;
+  const bool duplicate = key == previous && millis() - previousMs < 500;
+  previous = key;
+  previousMs = millis();
+  if (duplicate) return;
+  const bool sameMode = (key == KEY_MODE_HEAT && heatingForcedOn) ||
+      (key == KEY_MODE_COOL && compressorForcedOn) ||
+      (key == KEY_MODE_AUTO && !heatingForcedOn && !compressorForcedOn &&
+       !heatingForcedOff && !compressorForcedOff && autoSeason == AUTO_BOTH) ||
+      (key == KEY_AUTO_HEAT && autoSeason == AUTO_HEAT_ONLY && !heatingForcedOn && !compressorForcedOn) ||
+      (key == KEY_AUTO_COOL && autoSeason == AUTO_COOL_ONLY && !heatingForcedOn && !compressorForcedOn);
+  if (sameMode && earlyStartAvailable()) {
+    showDwinPage(PAGE_FORCE_CONFIRM);
+    return;
+  }
+#endif
   if (idlePage != PAGE_HOME) {
     // Tras reiniciarse la DWIN puede estar en 00 mientras seguimos en reposo.
     // La primera tecla solo sincroniza las paginas, nunca activa una salida.
@@ -1246,6 +1283,30 @@ void allOutputsOffImmediate(void) {
 }
 
 // Peticiones de web, pantalla y AUTO. HEAT en 7007 requiere tambien el borne 4.
+bool earlyStartRequested = false;
+
+bool earlyStartAvailable() {
+  return !readControlOff() && sensorAvailable && !compressorOn && !heatingOn &&
+      !thermalChangeAllowed() && millis() - lastThermalChangeMs >= MIN_PROTECTION_MINUTES * MINUTE_MS;
+}
+
+bool tryEarlyStart() {
+  if (!earlyStartAvailable()) return false;
+  earlyStartRequested = true;
+  updateDemand();
+  earlyStartRequested = false;
+  return compressorOn || heatingOn;
+}
+
+void forceStartHttp() {
+  if (!activationConfirmed()) return;
+  if (!tryEarlyStart()) {
+    server.send(409, "text/plain", "Sin demanda o dentro de la espera minima de cinco minutos");
+    return;
+  }
+  server.send(200, "text/plain", "Arranque confirmado");
+}
+
 void updateDemand(void) {
   const double margin = marginTenths / 10.0;
   const bool heat = heatingForcedOn ||
@@ -1270,7 +1331,7 @@ void updateDemand(void) {
     fanOn = false;
     return;
   }
-  if (!thermalChangeAllowed()) return;
+  if (!thermalChangeAllowed() && !(earlyStartRequested && (heat || cool))) return;
   digitalWrite(FAN_PIN, HIGH);
   fanOn = true;
   if (!heat && !cool) return;
@@ -1355,6 +1416,8 @@ void handleStatus() {
   json += fanForcedOn ? "true" : "false";
   json += F(",\"wait_seconds\":");
   json += String(protectionRemainingSeconds());
+  json += F(",\"can_force_start\":");
+  json += earlyStartAvailable() ? "true" : "false";
   json += F(",\"protection_minutes\":");
   json += String(protectionMinutes);
   json += F(",\"margin_tenths\":");

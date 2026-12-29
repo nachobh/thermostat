@@ -59,3 +59,14 @@ thermal demand. The existing HEAT and COOL modes still request forced operation.
 DWIN keys 0015 and 0016 select seasonal AUTO. VP 100F is 1 for AUTO heat, 2
 for AUTO cool and 0 otherwise. VP 1004 still shows AUTO for both seasonal
 modes. Switching power off clears the mode.
+
+## Confirmed early start
+
+When the configured protection exceeds five minutes, the web can request
+an early start after the five-minute minimum. `POST /api/force-start` takes
+`confirm=true`. It acts once on existing thermal demand with a valid sensor
+and power enabled. It cannot start within the first five minutes or override OFF.
+Optional DWIN page 10 enables the same confirmation after tapping the selected
+AUTO, HEAT or COOL mode again. Enable `-DDWIN_FORCE_POPUP=1` only after installing page 10. Configure Confirm and
+Cancel as VP 2000 keys 0034 and 0035 with auto-upload and no local page switch.
+After 15 seconds the firmware returns to the main page.
