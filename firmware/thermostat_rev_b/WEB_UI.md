@@ -107,3 +107,14 @@ AUTO, CALOR o FRÍO ya seleccionado. Activa `-DDWIN_FORCE_POPUP=1` al compilar
 solo después de cargar esa página. Usa VP 2000, teclas 0034 para confirmar y
 0035 para cancelar, auto-upload y sin cambio de página local. Vuelve a inicio
 automáticamente a los 15 segundos.
+
+## Calibración de temperatura
+
+La Rev C utiliza un Sensirion SHT4x por I²C (SHT40 o SHT41). `raw_room_temp`
+indica la media filtrada y `room_temp` la temperatura corregida. La corrección
+persistente empieza en cero y admite de −5,0 a +5,0 °C desde la web o con
+`offset_tenths` en `POST /api/calibration`. Se aplica al control y a la pantalla.
+Compara con un termómetro de referencia junto al sensor, a la misma altura,
+sin sol directo ni calor de la electrónica. Espera a que se estabilicen con
+la caja montada. Si la referencia da 19,0 °C y la media sin corregir 21,1 °C
+en esas condiciones, ajusta −2,1 °C.

@@ -225,6 +225,12 @@ struct WeeklySchedule {
 constexpr uint32_t WEEKLY_MAGIC = 0x57454531;
 WeeklySchedule weekly{WEEKLY_MAGIC, {}};
 uint32_t lastScheduledHour = 0;
+constexpr uint16_t CALIBRATION_MAGIC = 0xCA41;
+struct TemperatureCalibration {
+  uint16_t magic;
+  int16_t tenths;
+};
+int16_t temperatureOffsetTenths = 0;
 
 struct SensorSample {
   double temperature;
@@ -268,6 +274,8 @@ struct StoredSettings {
 };
 constexpr uint32_t SETTINGS_MAGIC = 0x54525331;  // "TRS1"
 constexpr int SETTINGS_OFFSET = sizeof(StoredSetpoint);
+
+constexpr size_t CALIBRATION_OFFSET = SETTINGS_OFFSET + sizeof(StoredSettings) + sizeof(WeeklySchedule);
 
 void setup() {
   // Fijar el latch antes de habilitar las salidas reduce pulsos durante el boot.
@@ -320,6 +328,7 @@ void setup() {
   server.on("/api/mode", HTTP_POST, setMode);
   server.on("/api/force-start", HTTP_POST, forceStartHttp);
   server.on("/api/settings", HTTP_POST, setSettings);
+  server.on("/api/calibration", HTTP_POST, setCalibration);
   server.on("/api/timer", HTTP_POST, setTimer);
   server.on("/api/schedule", HTTP_GET, getSchedule);
   server.on("/api/schedule", HTTP_POST, setWeeklySlot);
@@ -675,7 +684,11 @@ void changeSetpoint(double requested) {
 }
 
 void loadSetpoint(void) {
-  EEPROM.begin(SETTINGS_OFFSET + sizeof(StoredSettings) + sizeof(WeeklySchedule));
+  EEPROM.begin(CALIBRATION_OFFSET + sizeof(TemperatureCalibration));
+  TemperatureCalibration calibration;
+  EEPROM.get(CALIBRATION_OFFSET, calibration);
+  if (calibration.magic == CALIBRATION_MAGIC && calibration.tenths >= -50 && calibration.tenths <= 50)
+    temperatureOffsetTenths = calibration.tenths;
   WeeklySchedule storedWeek;
   EEPROM.get(SETTINGS_OFFSET + sizeof(StoredSettings), storedWeek);
   if (storedWeek.magic == WEEKLY_MAGIC) {
@@ -843,6 +856,28 @@ void setSettings(void) {
     marginTenths = margin;
   }
   server.send(200, "text/plain", "Ajustes guardados");
+}
+
+void setCalibration() {
+  const String value = server.arg("offset_tenths");
+  char *end = nullptr;
+  const long parsed = strtol(value.c_str(), &end, 10);
+  if (value.isEmpty() || value.length() > 3 || *end != '\0' || parsed < -50 || parsed > 50) {
+    server.send(400, "text/plain", "Correccion permitida entre -5 y +5 grados");
+    return;
+  }
+  if (parsed != temperatureOffsetTenths) {
+    const TemperatureCalibration next{CALIBRATION_MAGIC, static_cast<int16_t>(parsed)};
+    EEPROM.put(CALIBRATION_OFFSET, next);
+    if (!EEPROM.commit()) {
+      const TemperatureCalibration previous{CALIBRATION_MAGIC, temperatureOffsetTenths};
+      EEPROM.put(CALIBRATION_OFFSET, previous);
+      server.send(500, "text/plain", "No se pudo guardar la correccion");
+      return;
+    }
+    temperatureOffsetTenths = parsed;
+  }
+  server.send(200, "text/plain", "Correccion guardada");
 }
 
 const char *actionName(TimerAction action) {
@@ -1231,7 +1266,7 @@ boolean updateFilteredSensor(void) {
 
   if (lastSensorReadMs != 0 && millis() - lastSensorReadMs < SENSOR_SAMPLE_MS) {
     if (haveRecentAverage) {
-      t = averageTemperature;
+      t = averageTemperature + temperatureOffsetTenths / 10.0;
       h = averageHumidity;
     }
     return haveRecentAverage;
@@ -1405,7 +1440,11 @@ void handleStatus() {
   json += F(",\"sensor_ok\":");
   json += sensorOk ? "true" : "false";
   json += F(",\"room_temp\":");
+  json += sensorOk ? String(roomTemperature + temperatureOffsetTenths / 10.0, 1) : String("null");
+  json += F(",\"raw_room_temp\":");
   json += sensorOk ? String(roomTemperature, 1) : String("null");
+  json += F(",\"temperature_offset_tenths\":");
+  json += String(temperatureOffsetTenths);
   json += F(",\"humidity\":");
   json += sensorOk ? String(roomHumidity, 1) : String("null");
   json += F(",\"setpoint\":");

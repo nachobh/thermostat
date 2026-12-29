@@ -37,6 +37,14 @@ const char THERMOSTAT_WEB_UI[] PROGMEM = R"THERMOSTAT(<!doctype html>
         <div class="settingsactions"><button id="savesettings" class="pill" type="submit" disabled>Guardar ajustes</button></div>
       </form>
     </section>
+    <section class="card">
+      <h2>Calibración de temperatura</h2>
+      <p id="rawroom">—</p>
+      <form id="calibrationform" class="settingsform">
+        <label>Corrección (°C)<input id="tempoffset" type="number" step="0.1" min="-5" max="5" required></label>
+        <button id="savecalibration" class="pill" type="submit">Guardar corrección</button>
+      </form>
+    </section>
     <section id="timersection" class="card" aria-label="Temporizador">
       <div class="sectionhead"><h2>Temporizador</h2></div>
       <div id="timerstatus" class="secondary">—</div>
@@ -71,6 +79,9 @@ function toast(message,error=false){const el=$('toast');el.textContent=message;e
 function clockText(value){if(!value)return 'Sin sincronizar';const match=value.match(/(\d\d:\d\d):\d\d$/);return match?match[1]:value}
 function indicator(id,on){const el=$(id);el.textContent=on?'Activo':'Apagado';el.classList.toggle('on',!!on)}
 function renderSettings(s){
+  if(!state.calibrationDirty)$('tempoffset').value=(s.temperature_offset_tenths/10).toFixed(1);
+  $('rawroom').textContent=s.raw_room_temp==null?'Sensor sin lectura':'Promedio antes de corregir: '+s.raw_room_temp.toFixed(1)+' °C';
+  $('savecalibration').disabled=state.busy;
   if(!state.settingsDirty){
     $('protection').value=s.protection_minutes;
     $('margin').value=(s.margin_tenths/10).toFixed(1);
@@ -96,6 +107,15 @@ $('minus').onclick=()=>{if(state.data)command('/temp?temp='+(state.data.setpoint
 $('setform').onsubmit=e=>{e.preventDefault();const n=Number($('setinput').value);if(!Number.isFinite(n)||n<15||n>30||Math.round(n*2)!==n*2){toast('Elige entre 15 y 30 °C en pasos de 0,5 °C',true);return}command('/temp?temp='+n,'Consigna actualizada');$('setinput').value=''};
 document.querySelectorAll('[data-mode]').forEach(el=>el.onclick=()=>{const m=el.dataset.mode;if(m.startsWith('auto'))return command('/api/mode?mode='+m,modeNames[m],'POST');if(state.data&&state.data.mode===m)return;confirmAction('¿Activar '+modeNames[m].toLowerCase()+'? El equipo respetará la espera de protección.',()=>command('/api/mode?mode='+m+'&confirm=true',modeNames[m]+' solicitado','POST'))});
 $('fan').onclick=()=>{if(!state.data)return;if(state.data.fan_forced)command('/fan?fan=auto','Ventilador en automático');else confirmAction('¿Activar el ventilador manual?',()=>command('/fan?fan=true&confirm=true','Ventilador solicitado'))};
+$('calibrationform').oninput=()=>{state.calibrationDirty=true};
+$('calibrationform').onsubmit=async e=>{
+  e.preventDefault();
+  const offset=Math.round(Number($('tempoffset').value)*10);
+  if(await command('/api/calibration?offset_tenths='+offset,'Corrección guardada','POST')){
+    state.calibrationDirty=false;
+    await refresh();
+  }
+};
 $('settingsform').oninput=()=>{state.settingsDirty=true};
 $('settingsform').onsubmit=async e=>{
   e.preventDefault();

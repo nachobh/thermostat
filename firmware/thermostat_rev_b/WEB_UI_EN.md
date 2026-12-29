@@ -70,3 +70,14 @@ Optional DWIN page 10 enables the same confirmation after tapping the selected
 AUTO, HEAT or COOL mode again. Enable `-DDWIN_FORCE_POPUP=1` only after installing page 10. Configure Confirm and
 Cancel as VP 2000 keys 0034 and 0035 with auto-upload and no local page switch.
 After 15 seconds the firmware returns to the main page.
+
+## Temperature calibration
+
+Rev C uses an I²C Sensirion SHT4x (SHT40 or SHT41 hardware), with a raw filtered
+average in `raw_room_temp` and a corrected value in `room_temp`. The persistent
+offset defaults to zero. Set −5.0 to +5.0 °C from the web or post `offset_tenths`
+to `/api/calibration`. The correction affects the thermostat and display.
+Put a reference thermometer at the same height alongside the sensor, away
+from sunlight and electronics heat. Compare after readings settle with the
+enclosure assembled. If the reference reads 19.0 °C and the raw average
+is 21.1 °C under those conditions, enter −2.1 °C.
