@@ -145,6 +145,8 @@ enum DwinKey : uint16_t {
   KEY_MODE_COOL = 0x0012,
   KEY_MODE_FAN = 0x0013,
   KEY_FAN_AUTO = 0x0014,
+  KEY_AUTO_HEAT = 0x0015,
+  KEY_AUTO_COOL = 0x0016,
   KEY_POWER_TOGGLE = 0x0020,
   KEY_POWER_ON = 0x0021,
   KEY_POWER_OFF = 0x0022,
@@ -176,6 +178,8 @@ boolean heatingForcedOn;
 boolean heatingForcedOff;
 boolean compressorForcedOn;
 boolean compressorForcedOff;
+enum AutoSeason : uint8_t { AUTO_BOTH, AUTO_HEAT_ONLY, AUTO_COOL_ONLY };
+AutoSeason autoSeason = AUTO_BOTH;
 
 double temp = 0.00;
 double t;
@@ -444,6 +448,7 @@ void refreshDisplay(void) {
   dwinWriteWord(VP_SETPOINT, tenths(temp));
   dwinWriteWord(VP_STATUS, (int16_t)status);
   dwinWriteWord(VP_MODE, (int16_t)mode);
+  dwinWriteWord(0x100F, controlOff || mode != 0 ? AUTO_BOTH : autoSeason);
   dwinWriteWord(VP_WAIT_S, (int16_t)protectionRemainingSeconds());
   dwinWriteWord(VP_PROTECTION_MIN, protectionMinutes);
   dwinWriteWord(VP_MARGIN_TENTHS, marginTenths);
@@ -585,6 +590,11 @@ void handleKey(uint16_t key) {
       break;
     case KEY_MODE_AUTO:
       clearForcedModes();
+      break;
+    case KEY_AUTO_HEAT:
+    case KEY_AUTO_COOL:
+      clearForcedModes();
+      autoSeason = key == KEY_AUTO_HEAT ? AUTO_HEAT_ONLY : AUTO_COOL_ONLY;
       break;
     case KEY_MODE_HEAT:
       if (!sensorAvailable) break;
@@ -940,13 +950,14 @@ void setWeeklySlot() {
 void setMode()
 {
   String mode = server.arg("mode");
-  if (mode == "auto") {
+  if (mode == "auto" || mode == "auto_heat" || mode == "auto_cool") {
     clearForcedModes();
+    autoSeason = mode == "auto_heat" ? AUTO_HEAT_ONLY : mode == "auto_cool" ? AUTO_COOL_ONLY : AUTO_BOTH;
     server.send(200, "text/plain", "Modo automatico");
     return;
   }
   if (mode != "heat" && mode != "cool" && mode != "fan") {
-    server.send(400, "text/plain", "Usa mode=auto, heat, cool o fan");
+    server.send(400, "text/plain", "Usa mode=auto, auto_heat, auto_cool, heat, cool o fan");
     return;
   }
   if (!remoteControlAllowed() || !activationConfirmed() || !activationSensorAvailable()) return;
@@ -955,6 +966,7 @@ void setMode()
 }
 
 void clearForcedModes(void) {
+  autoSeason = AUTO_BOTH;
   fanForcedOn = false;
   fanForcedOff = false;
   heatingForcedOn = false;
@@ -1237,9 +1249,9 @@ void allOutputsOffImmediate(void) {
 void updateDemand(void) {
   const double margin = marginTenths / 10.0;
   const bool heat = heatingForcedOn ||
-      (!compressorForcedOn && !heatingForcedOff && t < temp - margin);
+      (!compressorForcedOn && !heatingForcedOff && autoSeason != AUTO_COOL_ONLY && t < temp - margin);
   const bool cool = compressorForcedOn ||
-      (!heatingForcedOn && !compressorForcedOff && t > temp + margin);
+      (!heatingForcedOn && !compressorForcedOff && autoSeason != AUTO_HEAT_ONLY && t > temp + margin);
   if (heat && cool) {
     allOutputsOffImmediate();
     return;
@@ -1315,7 +1327,7 @@ void handleStatus() {
   double roomHumidity = 0.0;
   const boolean sensorOk = recentSensorAverage(roomTemperature, roomHumidity, SENSOR_WINDOW_MS);
   const boolean powerIsOn = !readControlOff();
-  const char *mode = "auto";
+  const char *mode = autoSeason == AUTO_HEAT_ONLY ? "auto_heat" : autoSeason == AUTO_COOL_ONLY ? "auto_cool" : "auto";
   if (heatingForcedOn) mode = "heat";
   else if (compressorForcedOn) mode = "cool";
   else if (fanForcedOn && heatingForcedOff && compressorForcedOff) mode = "fan";

@@ -50,3 +50,12 @@ RTC or NTP. It waits for the next hour boundary after synchronization and
 skips missed slots and the repeated autumn hour during continuous operation.
 `GET /api/schedule` lists both schedules. `POST /api/schedule` takes `day`
 (0 Sunday), `hour` (0–23) and `action` (0 remove, 1 off, 2 on).
+
+## Seasonal AUTO modes
+
+The web and `POST /api/mode` support `auto_heat` and `auto_cool`.
+They use the configured setpoint and margin and allow just one direction of
+thermal demand. The existing HEAT and COOL modes still request forced operation.
+DWIN keys 0015 and 0016 select seasonal AUTO. VP 100F is 1 for AUTO heat, 2
+for AUTO cool and 0 otherwise. VP 1004 still shows AUTO for both seasonal
+modes. Switching power off clears the mode.

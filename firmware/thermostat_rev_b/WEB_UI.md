@@ -86,3 +86,12 @@ del RTC o NTP, espera al siguiente cambio de hora tras sincronizar y omite las
 horas no observadas y la hora repetida de otoño durante funcionamiento continuo.
 `GET /api/schedule` lista ambas programaciones. `POST /api/schedule` acepta
 `day` (0 domingo), `hour` (0–23) y `action` (0 borrar, 1 apagar, 2 encender).
+
+## AUTO estacional
+
+La web y `POST /api/mode` aceptan `auto_heat` y `auto_cool`.
+Usan la consigna y el margen configurados y limitan la demanda a un solo sentido.
+CALOR y FRÍO conservan la activación forzada. Las teclas DWIN 0015 y 0016 eligen
+los AUTO estacionales. VP 100F vale 1 en AUTO calor, 2 en AUTO frío y 0 en
+los demás casos. VP 1004 sigue mostrando AUTO en ambos modos.
+El apagado borra el modo.
