@@ -50,6 +50,16 @@
 #include "Secrets.h"
 #endif
 #endif
+#ifndef EVENT_LOG_ENABLED
+#define EVENT_LOG_ENABLED 0
+#endif
+#if EVENT_LOG_ENABLED
+#include <ESP8266HTTPClient.h>
+#include <WiFiClientSecureBearSSL.h>
+#if !defined(EVENT_LOG_URL) || !defined(EVENT_LOG_TOKEN) || !defined(EVENT_LOG_CA)
+#error "Set EVENT_LOG_URL, EVENT_LOG_TOKEN and EVENT_LOG_CA in the local Secrets.h"
+#endif
+#endif
 #ifndef STASSID
 #define STASSID ""
 #define STAPSK ""
@@ -368,6 +378,12 @@ void updateControlState(void) {
   if (wasOff && !controlOff) lastThermalChangeMs = millis();
 }
 
+void recordEvent(const char *event, int value) {
+#if EVENT_LOG_ENABLED
+  enqueueEvent(event, value);
+#endif
+}
+
 void loop() {
   updateControlState();
   pollDisplay();
@@ -406,6 +422,10 @@ void loop() {
     MDNS.update();
   }
   maintainWifi();
+#if EVENT_LOG_ENABLED
+  sampleLogState();
+  sendQueuedEvent();
+#endif
   delay(10);
 }
 
@@ -534,6 +554,7 @@ void pollDisplay(void) {
         if (vp == VP_KEY && expected == 6 && frame[6] == 1) {
           ++dwinKeyFrames;
           lastDwinKey = value;
+          recordEvent("screen_key", value);
           handleDwinKey(value);
         }
       }
@@ -554,6 +575,7 @@ void pollDisplay(void) {
 }
 
 void setPowerOn(boolean on) {
+  recordEvent("power", on);
   powerOn = on;
   updateControlState();
   if (!on) {
@@ -909,7 +931,10 @@ void runSchedule() {
     const uint32_t hour = rightNow.unixtime() / 3600;
     if (lastScheduledHour && hour > lastScheduledHour && rightNow.minute() == 0) {
       const auto action = weekly.hours[rightNow.dayOfTheWeek()][rightNow.hour()];
-      if (action) setPowerOn(action == TIMER_ON);
+      if (action) {
+        recordEvent("weekly_run", action);
+        setPowerOn(action == TIMER_ON);
+      }
     }
     if (hour > lastScheduledHour) lastScheduledHour = hour;
   }
@@ -929,6 +954,7 @@ void runSchedule() {
     }
     if (!due) break;
     due->id = 0;
+    recordEvent("timer_run", due->action);
     setPowerOn(due->action == TIMER_ON);
   }
 #endif
@@ -1330,6 +1356,7 @@ bool tryEarlyStart() {
   earlyStartRequested = true;
   updateDemand();
   earlyStartRequested = false;
+  if (compressorOn || heatingOn) recordEvent("early_start", 1);
   return compressorOn || heatingOn;
 }
 
@@ -1413,6 +1440,76 @@ void updateDate(void) {
   date = buffer;
 }
 
+#if EVENT_LOG_ENABLED
+struct LogEvent {
+  uint32_t timestamp;
+  const char *event;
+  int value;
+};
+LogEvent logQueue[48]{};
+uint8_t logHead = 0;
+uint8_t logCount = 0;
+uint32_t logDropped = 0;
+unsigned long lastLogAttempt = 0;
+
+void enqueueEvent(const char *event, int value) {
+  if (logCount == sizeof(logQueue) / sizeof(logQueue[0])) {
+    logHead = (logHead + 1) % (sizeof(logQueue) / sizeof(logQueue[0]));
+    --logCount;
+    ++logDropped;
+  }
+  const time_t utc = time(nullptr);
+  const uint8_t index = (logHead + logCount) % (sizeof(logQueue) / sizeof(logQueue[0]));
+  logQueue[index] = {utc >= MIN_VALID_UNIX_TIME ? static_cast<uint32_t>(utc) : 0U, event, value};
+  ++logCount;
+}
+
+void sampleLogState() {
+  const int outputs = (compressorOn ? 1 : 0) | (heatingOn ? 2 : 0) | (fanOn ? 4 : 0);
+  const int mode = controlOff ? 4 : heatingForcedOn ? 1 : compressorForcedOn ? 2 :
+      (fanForcedOn && heatingForcedOff && compressorForcedOff) ? 3 :
+      autoSeason == AUTO_HEAT_ONLY ? 5 : autoSeason == AUTO_COOL_ONLY ? 6 : 0;
+  static int previousOutputs = -1, previousMode = -1, previousSetpoint = -1, previousFan = -1;
+  if (outputs != previousOutputs) recordEvent("outputs", outputs);
+  if (mode != previousMode) recordEvent("mode", mode);
+  if (tenths(temp) != previousSetpoint) recordEvent("setpoint_tenths", tenths(temp));
+  const int manualFan = fanForcedOn ? 1 : fanForcedOff ? -1 : 0;
+  if (manualFan != previousFan) recordEvent("fan_request", manualFan);
+  previousOutputs = outputs;
+  previousMode = mode;
+  previousSetpoint = tenths(temp);
+  previousFan = manualFan;
+}
+
+void sendQueuedEvent() {
+  // Avoid a synchronous TLS handshake while the control needs to stop a load.
+  if (!logCount || compressorOn || heatingOn || fanOn || WiFi.status() != WL_CONNECTED ||
+      time(nullptr) < MIN_VALID_UNIX_TIME || millis() - lastLogAttempt < 5000UL) return;
+  lastLogAttempt = millis();
+  if (!String(EVENT_LOG_URL).startsWith("https://")) return;
+  const auto &entry = logQueue[logHead];
+  BearSSL::X509List trust(EVENT_LOG_CA);
+  BearSSL::WiFiClientSecure transport;
+  transport.setTrustAnchors(&trust);
+  transport.setTimeout(1500);
+  HTTPClient http;
+  http.setTimeout(1500);
+  if (!http.begin(transport, EVENT_LOG_URL)) return;
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("Authorization", String("Bearer ") + EVENT_LOG_TOKEN);
+  char body[160];
+  snprintf(body, sizeof(body), "{\"ts\":%lu,\"event\":\"%s\",\"value\":%d,\"dropped\":%lu}",
+      static_cast<unsigned long>(entry.timestamp), entry.event, entry.value, static_cast<unsigned long>(logDropped));
+  const int result = http.POST(reinterpret_cast<uint8_t *>(body), strlen(body));
+  http.end();
+  if (result >= 200 && result < 300) {
+    logHead = (logHead + 1) % (sizeof(logQueue) / sizeof(logQueue[0]));
+    --logCount;
+    logDropped = 0;
+  }
+}
+#endif
+
 void handleRoot() {
   server.sendHeader("Cache-Control", "no-store");
   server.send_P(200, PSTR("text/html; charset=utf-8"), THERMOSTAT_WEB_UI);
@@ -1431,6 +1528,8 @@ void handleStatus() {
   json.reserve(704);
   json += F("{\"power_on\":");
   json += powerIsOn ? "true" : "false";
+  json += F(",\"event_log_enabled\":");
+  json += EVENT_LOG_ENABLED ? "true" : "false";
   json += F(",\"ota_enabled\":");
 #ifdef OTA_PASSWORD
   json += "true";

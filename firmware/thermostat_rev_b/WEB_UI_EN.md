@@ -81,3 +81,13 @@ Put a reference thermometer at the same height alongside the sensor, away
 from sunlight and electronics heat. Compare after readings settle with the
 enclosure assembled. If the reference reads 19.0 °C and the raw average
 is 21.1 °C under those conditions, enter −2.1 °C.
+
+## Optional remote event logging
+
+Set `EVENT_LOG_ENABLED` to 1 in the local Secrets.h together with
+`EVENT_LOG_URL` (HTTPS), `EVENT_LOG_TOKEN` and `EVENT_LOG_CA` (trusted CA
+PEM). See [receiver setup](../../tools/event_log/README.md).
+The ESP8266 queues state changes, DWIN keys and scheduled power operations,
+and sends them while all relays are off. The queue holds 48 events in RAM,
+drops the oldest when full and reports the number dropped. Reboot clears it.
+The log contains no Wi-Fi credentials, room readings or device identifier.

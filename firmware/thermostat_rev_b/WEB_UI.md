@@ -118,3 +118,14 @@ Compara con un termómetro de referencia junto al sensor, a la misma altura,
 sin sol directo ni calor de la electrónica. Espera a que se estabilicen con
 la caja montada. Si la referencia da 19,0 °C y la media sin corregir 21,1 °C
 en esas condiciones, ajusta −2,1 °C.
+
+## Registro remoto opcional
+
+En Secrets.h local configura `EVENT_LOG_ENABLED` a 1 junto con
+`EVENT_LOG_URL` (HTTPS), `EVENT_LOG_TOKEN` y `EVENT_LOG_CA` (CA de
+confianza en PEM). Consulta el [receptor](../../tools/event_log/README_es.md).
+Se registran cambios de estado, teclas DWIN y acciones programadas. El envío
+se hace con todos los relés apagados. La cola guarda 48 eventos en RAM,
+descarta los más antiguos si se llena e informa de cuántos se perdieron.
+Se borra al reiniciar. El contenido omite credenciales Wi-Fi, lecturas de
+ambiente e identificadores del dispositivo.
