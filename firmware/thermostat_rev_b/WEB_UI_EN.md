@@ -21,8 +21,7 @@ has no HTTP authentication.
 Send POST parameters as `application/x-www-form-urlencoded`. Forced
 modes require `confirm=true` and a recent sensor reading. The web UI asks for confirmation before scheduling a turn-on.
 The timer accepts 1–1440 minutes. Protection can be set to 5–30 minutes and the
-AUTO margin to 0.1–3.0 °C. Both settings persist after a reboot. The timer
-is cleared by a reboot or a manual power command.
+AUTO margin to 0.1–3.0 °C. Both settings persist after a reboot. One-shot tasks are cleared by reboot.
 
 Status includes `power_on`, `sensor_ok`, `room_temp`, `humidity`,
 `setpoint`, `mode`, `wait_seconds`, `clock` and `outputs`. A stale
@@ -40,3 +39,14 @@ and keep USB accessible for recovery. OTA stops all relays and restarts the
 protection wait after a failed transfer or reboot. Perform the first test with
 J20 disconnected. OTA updates the NodeMCU firmware. The DWIN uses microSD.
 See the [ESP8266 OTA documentation](https://arduino-esp8266.readthedocs.io/en/latest/ota_updates/readme.html).
+
+## Scheduled tasks
+
+Add up to eight one-shot power tasks in 1–1440 minutes. Adding a task or changing
+power manually leaves the others queued. Delete one with `action=cancel&id=ID`,
+or omit the ID to clear the queue. These tasks are stored in RAM. The weekly
+schedule persists one power action per weekday and hour, using local time from
+RTC or NTP. It waits for the next hour boundary after synchronization and
+skips missed slots and the repeated autumn hour during continuous operation.
+`GET /api/schedule` lists both schedules. `POST /api/schedule` takes `day`
+(0 Sunday), `hour` (0–23) and `action` (0 remove, 1 off, 2 on).

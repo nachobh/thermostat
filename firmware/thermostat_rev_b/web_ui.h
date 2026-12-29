@@ -40,12 +40,22 @@ const char THERMOSTAT_WEB_UI[] PROGMEM = R"THERMOSTAT(<!doctype html>
     <section id="timersection" class="card" aria-label="Temporizador">
       <div class="sectionhead"><h2>Temporizador</h2></div>
       <div id="timerstatus" class="secondary">—</div>
+      <ul id="tasklist"></ul>
       <form id="timerform" class="settingsform">
         <label>Acción<select id="timeraction"><option value="off">Apagar</option><option value="on">Encender</option></select></label>
         <label>Dentro de (min)<input id="timerminutes" type="number" min="1" max="1440" step="1" value="30" required></label>
-        <div class="settingsactions"><button id="starttimer" class="pill" type="submit" disabled>Programar</button><button id="stoptimer" class="pill" type="button" hidden>Cancelar temporizador</button></div>
-        <p class="sub">Se cancela si cambias el encendido manualmente o reinicias el NodeMCU.</p>
+        <div class="settingsactions"><button id="starttimer" class="pill" type="submit" disabled>Programar</button><button id="stoptimer" class="pill" type="button" hidden>Cancelar todas las tareas</button></div>
+        <p class="sub">Hasta ocho tareas puntuales. Se borran al reiniciar.</p>
       </form>
+      <h3>Horario semanal</h3>
+      <p id="weeklyclock" class="sub"></p>
+      <form id="weeklyform" class="settingsform">
+        <label>Día<select id="weekday"></select></label>
+        <label>Hora<select id="weekhour"></select></label>
+        <label>Acción<select id="weekaction"><option value="0">Sin acción</option><option value="1">Apagar</option><option value="2">Encender</option></select></label>
+        <button class="pill" type="submit">Guardar hora</button>
+      </form>
+      <ul id="weeklylist"></ul>
     </section>
   </div>
   <p class="foot">Interfaz servida directamente por el termostato. Los cambios se actualizan automáticamente.</p>
@@ -75,7 +85,7 @@ function renderSettings(s){
   $('stoptimer').disabled=state.busy;
 }
 function render(s){state.data=s;renderSettings(s);$('dot').className='dot ok';$('connection').textContent='Conectado';$('room').textContent=s.sensor_ok&&s.room_temp!==null?s.room_temp.toFixed(1):'—';$('room').classList.toggle('missing',!s.sensor_ok);$('humidity').textContent=s.sensor_ok&&s.humidity!==null?s.humidity.toFixed(1)+' %':'— %';$('clock').textContent=clockText(s.clock);$('setpoint').textContent=s.setpoint.toFixed(1);$('power').textContent=s.power_on?'Apagar':'Encender';$('power').classList.toggle('danger',s.power_on);$('powerdetail').textContent=s.power_on?'Control activo':'Salidas desactivadas';$('fan').textContent=s.fan_forced?'Desactivar':'Activar';$('fan').classList.toggle('active',s.fan_forced);$('fandetail').textContent=s.fan_forced?'Ventilación solicitada':'Control automático';indicator('outcool',s.outputs.compressor);indicator('outheat',s.outputs.heating);indicator('outfan',s.outputs.fan);document.querySelectorAll('[data-mode]').forEach(el=>{el.classList.toggle('active',el.dataset.mode===s.mode);el.disabled=state.busy||!s.power_on});$('fan').disabled=state.busy||!s.power_on;$('power').disabled=state.busy;$('minus').disabled=state.busy||s.setpoint<=15;$('plus').disabled=state.busy||s.setpoint>=30;$('setinput').disabled=state.busy;const note=$('notice');let msg='';if(!s.sensor_ok)msg='Sensor sin lectura reciente. Las activaciones térmicas están bloqueadas.';else if(!s.power_on)msg='Termostato apagado. Las salidas permanecen desactivadas.';else if(s.wait_seconds>0&&!s.outputs.heating&&!s.outputs.compressor)msg='Espera de protección: '+Math.ceil(s.wait_seconds/60)+' min aprox.';note.textContent=msg;note.hidden=!msg}
-async function refresh(){try{const res=await fetch('/api/status',{cache:'no-store'});if(!res.ok)throw Error('Estado no disponible');render(await res.json())}catch(e){$('dot').className='dot bad';$('connection').textContent='Sin conexión';toast('No se puede conectar con el termostato',true)}}
+async function refresh(){try{const res=await fetch('/api/status',{cache:'no-store'});if(!res.ok)throw Error('Estado no disponible');render(await res.json());if(state.data.timer_supported)await refreshSchedule()}catch(e){$('dot').className='dot bad';$('connection').textContent='Sin conexión';toast('No se puede conectar con el termostato',true)}}
 async function command(path,success,method='GET'){if(state.busy)return;state.busy=true;if(state.data)render(state.data);try{const options={method,cache:'no-store'};if(method==='POST'){const parts=path.split('?');path=parts[0];options.headers={'Content-Type':'application/x-www-form-urlencoded'};options.body=parts[1]||''}const res=await fetch(path,options);const message=await res.text();if(!res.ok)throw Error(message||'Orden rechazada');await refresh();toast(success||message);return true}catch(e){toast(e.message||'No se pudo aplicar la orden',true);await refresh()}finally{state.busy=false;if(state.data)render(state.data)}}
 function confirmAction(text,run){const d=$('confirm');state.pending=run;$('confirmtext').textContent=text;if(typeof d.showModal==='function')d.showModal();else if(window.confirm(text))run()}
 $('cancel').onclick=()=>{$('confirm').close();state.pending=null};$('accept').onclick=()=>{const run=state.pending;$('confirm').close();state.pending=null;if(run)run()};
@@ -102,6 +112,43 @@ $('timerform').onsubmit=e=>{
   else run();
 };
 $('stoptimer').onclick=()=>command('/api/timer?action=cancel','Temporizador cancelado','POST');
+const weekdays=['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
+for(const [i,name] of weekdays.entries())$('weekday').add(new Option(name,i));
+for(let i=0;i<24;i++)$('weekhour').add(new Option(String(i).padStart(2,'0')+':00',i));
+function addTask(list,label,verb,remove){
+  const item=document.createElement('li'),button=document.createElement('button');
+  button.type='button';
+  button.textContent=verb;
+  button.onclick=remove;
+  item.append(label+' ',button);
+  $(list).append(item);
+}
+async function refreshSchedule(){
+  const res=await fetch('/api/schedule',{cache:'no-store'});
+  if(!res.ok)return;
+  const data=await res.json();
+  $('weeklyclock').textContent=data.clock_valid?'Los cambios se aplican al llegar la hora.':'Horario en espera de una hora válida.';
+  $('tasklist').replaceChildren();
+  $('weeklylist').replaceChildren();
+  for(const task of data.timers.sort((a,b)=>a.seconds-b.seconds||a.id-b.id)){
+    const remaining=Math.floor(task.seconds/60)+':'+String(task.seconds%60).padStart(2,'0');
+    addTask('tasklist',(task.action==='on'?'Encender':'Apagar')+' en '+remaining,'Cancelar',
+      ()=>command('/api/timer?action=cancel&id='+task.id,'Tarea cancelada','POST'));
+  }
+  for(const day of [1,2,3,4,5,6,0]){
+    data.weekly[day].forEach((action,hour)=>{
+      if(!action)return;
+      addTask('weeklylist',weekdays[day]+' '+String(hour).padStart(2,'0')+':00 · '+(action===1?'Apagar':'Encender'),'Quitar',
+        ()=>command('/api/schedule?day='+day+'&hour='+hour+'&action=0','Hora borrada','POST'));
+    });
+  }
+}
+$('weeklyform').onsubmit=e=>{
+  e.preventDefault();
+  const run=()=>command('/api/schedule?day='+$('weekday').value+'&hour='+$('weekhour').value+'&action='+$('weekaction').value,'Horario guardado','POST');
+  if($('weekaction').value==='2')confirmAction('¿Programar el encendido semanal?',run);
+  else run();
+};
 refresh();setInterval(()=>{if(!state.busy)refresh()},3000);
 })();
 </script>

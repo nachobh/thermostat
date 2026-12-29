@@ -200,8 +200,21 @@ uint16_t protectionMinutes = MIN_PROTECTION_MINUTES;
 uint8_t marginTenths = DEFAULT_MARGIN_TENTHS;
 enum TimerAction : uint8_t { TIMER_INACTIVE, TIMER_OFF, TIMER_ON };
 TimerAction timerAction = TIMER_INACTIVE;
-unsigned long timerStartedMs = 0;
-unsigned long timerDurationMs = 0;
+struct ScheduledTask {
+  uint32_t id;
+  unsigned long started;
+  unsigned long duration;
+  TimerAction action;
+};
+ScheduledTask tasks[8]{};
+uint32_t nextTaskId = 1;
+struct WeeklySchedule {
+  uint32_t magic;
+  uint8_t hours[7][24];
+};
+constexpr uint32_t WEEKLY_MAGIC = 0x57454531;
+WeeklySchedule weekly{WEEKLY_MAGIC, {}};
+uint32_t lastScheduledHour = 0;
 
 struct SensorSample {
   double temperature;
@@ -297,6 +310,8 @@ void setup() {
   server.on("/api/mode", HTTP_POST, setMode);
   server.on("/api/settings", HTTP_POST, setSettings);
   server.on("/api/timer", HTTP_POST, setTimer);
+  server.on("/api/schedule", HTTP_GET, getSchedule);
+  server.on("/api/schedule", HTTP_POST, setWeeklySlot);
   server.onNotFound(handleNotFound);
   server.on("/temp", HTTP_GET, getTemp);
   server.on("/hot", HTTP_GET, forceHot);
@@ -339,9 +354,9 @@ void loop() {
 #if DWIN_IDLE_PAGES
   updateIdleDisplay();
 #endif
-  if (timerAction != TIMER_INACTIVE && timerRemainingMs() == 0) {
-    setPowerOn(timerAction == TIMER_ON);
-  }
+  maintainClock();
+  updateDate();
+  runSchedule();
   // Seguir midiendo en OFF: la pantalla y la web muestran lecturas actuales.
   sensorAvailable = updateFilteredSensor();
 
@@ -357,8 +372,6 @@ void loop() {
     }
   }
 
-  maintainClock();
-  updateDate();
   saveSetpointIfStable();
   if (millis() - lastDisplayMs >= DISPLAY_REFRESH_MS) {
     lastDisplayMs = millis();
@@ -434,8 +447,9 @@ void refreshDisplay(void) {
   dwinWriteWord(VP_WAIT_S, (int16_t)protectionRemainingSeconds());
   dwinWriteWord(VP_PROTECTION_MIN, protectionMinutes);
   dwinWriteWord(VP_MARGIN_TENTHS, marginTenths);
+  const unsigned long nextTimer = timerRemainingMs();
   dwinWriteWord(VP_TIMER_ACTION, timerAction);
-  dwinWriteWord(VP_TIMER_MIN, (timerRemainingMs() + MINUTE_MS - 1) / MINUTE_MS);
+  dwinWriteWord(VP_TIMER_MIN, (nextTimer + MINUTE_MS - 1) / MINUTE_MS);
   if (clockAvailable) {
     dwinWriteWord(VP_HOUR, rightNow.hour());
     dwinWriteWord(VP_MINUTE, rightNow.minute());
@@ -516,7 +530,6 @@ void pollDisplay(void) {
 }
 
 void setPowerOn(boolean on) {
-  timerAction = TIMER_INACTIVE;
   powerOn = on;
   updateControlState();
   if (!on) {
@@ -615,7 +628,15 @@ void changeSetpoint(double requested) {
 }
 
 void loadSetpoint(void) {
-  EEPROM.begin(SETTINGS_OFFSET + sizeof(StoredSettings));
+  EEPROM.begin(SETTINGS_OFFSET + sizeof(StoredSettings) + sizeof(WeeklySchedule));
+  WeeklySchedule storedWeek;
+  EEPROM.get(SETTINGS_OFFSET + sizeof(StoredSettings), storedWeek);
+  if (storedWeek.magic == WEEKLY_MAGIC) {
+    for (auto &day : storedWeek.hours)
+      for (auto &hour : day)
+        if (hour > TIMER_ON) hour = TIMER_INACTIVE;
+    weekly = storedWeek;
+  }
   StoredSetpoint stored;
   EEPROM.get(0, stored);
   double value = stored.tenths / 10.0;
@@ -777,32 +798,143 @@ void setSettings(void) {
   server.send(200, "text/plain", "Ajustes guardados");
 }
 
-unsigned long timerRemainingMs(void) {
-  if (timerAction == TIMER_INACTIVE) return 0;
-  const unsigned long elapsed = millis() - timerStartedMs;
-  return elapsed >= timerDurationMs ? 0 : timerDurationMs - elapsed;
+const char *actionName(TimerAction action) {
+  return action == TIMER_ON ? "on" : action == TIMER_OFF ? "off" : "none";
 }
 
-void setTimer(void) {
-#if USE_ONOFF_SWITCH
-  server.send(409, "text/plain", "El interruptor de J4 controla el encendido");
-#else
+unsigned long taskRemaining(const ScheduledTask &task) {
+  const unsigned long elapsed = millis() - task.started;
+  return elapsed >= task.duration ? 0 : task.duration - elapsed;
+}
+
+unsigned long timerRemainingMs() {
+  unsigned long minimum = MAX_TIMER_MINUTES * MINUTE_MS;
+  timerAction = TIMER_INACTIVE;
+  for (const auto &task : tasks) {
+    if (!task.id) continue;
+    const unsigned long remaining = taskRemaining(task);
+    if (timerAction == TIMER_INACTIVE || remaining < minimum) {
+      timerAction = task.action;
+      minimum = remaining;
+    }
+  }
+  return timerAction == TIMER_INACTIVE ? 0 : minimum;
+}
+
+void runSchedule() {
+#if !USE_ONOFF_SWITCH
+  if (clockAvailable) {
+    const uint32_t hour = rightNow.unixtime() / 3600;
+    if (lastScheduledHour && hour > lastScheduledHour && rightNow.minute() == 0) {
+      const auto action = weekly.hours[rightNow.dayOfTheWeek()][rightNow.hour()];
+      if (action) setPowerOn(action == TIMER_ON);
+    }
+    if (hour > lastScheduledHour) lastScheduledHour = hour;
+  }
+  // Oldest due event first. At equal due times, insertion order wins.
+  while (true) {
+    ScheduledTask *due = nullptr;
+    unsigned long latest = 0;
+    for (auto &task : tasks) {
+      if (!task.id) continue;
+      const unsigned long elapsed = millis() - task.started;
+      if (elapsed < task.duration) continue;
+      const unsigned long overdue = elapsed - task.duration;
+      if (!due || overdue > latest || (overdue == latest && task.id < due->id)) {
+        due = &task;
+        latest = overdue;
+      }
+    }
+    if (!due) break;
+    due->id = 0;
+    setPowerOn(due->action == TIMER_ON);
+  }
+#endif
+}
+
+void setTimer() {
+  if (USE_ONOFF_SWITCH) {
+    server.send(409, "text/plain", "El interruptor de J4 controla el encendido");
+    return;
+  }
   const String action = server.arg("action");
   if (action == "cancel") {
-    timerAction = TIMER_INACTIVE;
-    server.send(200, "text/plain", "Temporizador cancelado");
+    const String id = server.arg("id");
+    for (auto &task : tasks)
+      if (!id.length() || (task.id && String(task.id) == id)) task.id = 0;
+    server.send(200, "text/plain", "Tarea cancelada");
     return;
   }
   uint16_t minutes;
   if ((action != "off" && action != "on") || !readIntegerArg("minutes", 1, MAX_TIMER_MINUTES, minutes)) {
-    server.send(400, "text/plain", "Elige encender o apagar en 1–1440 minutos");
+    server.send(400, "text/plain", "Elige encender o apagar en 1-1440 minutos");
     return;
   }
-  timerDurationMs = minutes * MINUTE_MS;
-  timerStartedMs = millis();
-  timerAction = action == "on" ? TIMER_ON : TIMER_OFF;
-  server.send(200, "text/plain", "Temporizador programado");
-#endif
+  for (auto &task : tasks) {
+    if (task.id) continue;
+    task = {nextTaskId++, millis(), minutes * MINUTE_MS, action == "on" ? TIMER_ON : TIMER_OFF};
+    server.send(200, "text/plain", "Tarea programada");
+    return;
+  }
+  server.send(409, "text/plain", "Ya hay ocho tareas programadas");
+}
+
+void getSchedule() {
+  String json = F("{\"clock_valid\":");
+  json += clockAvailable ? "true" : "false";
+  json += F(",\"timers\":[");
+  bool first = true;
+  for (const auto &task : tasks) {
+    if (!task.id) continue;
+    if (!first) json += ',';
+    first = false;
+    json += F("{\"id\":");
+    json += String(task.id);
+    json += F(",\"action\":\"");
+    json += actionName(task.action);
+    json += F("\",\"seconds\":");
+    json += String((taskRemaining(task) + 999UL) / 1000UL);
+    json += '}';
+  }
+  json += F("],\"weekly\":[");
+  for (uint8_t day = 0; day < 7; ++day) {
+    if (day) json += ',';
+    json += '[';
+    for (uint8_t hour = 0; hour < 24; ++hour) {
+      if (hour) json += ',';
+      json += char('0' + weekly.hours[day][hour]);
+    }
+    json += ']';
+  }
+  json += F("]}");
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", json);
+}
+
+void setWeeklySlot() {
+  uint16_t day, hour, action;
+  if (USE_ONOFF_SWITCH) {
+    server.send(409, "text/plain", "El interruptor de J4 controla el encendido");
+    return;
+  }
+  if (!readIntegerArg("day", 0, 6, day) || !readIntegerArg("hour", 0, 23, hour) ||
+      !readIntegerArg("action", 0, TIMER_ON, action)) {
+    server.send(400, "text/plain", "Horario invalido");
+    return;
+  }
+  const uint8_t previous = weekly.hours[day][hour];
+  if (previous != action) {
+    weekly.hours[day][hour] = action;
+    const size_t address = SETTINGS_OFFSET + sizeof(StoredSettings);
+    EEPROM.put(address, weekly);
+    if (!EEPROM.commit()) {
+      weekly.hours[day][hour] = previous;
+      EEPROM.put(address, weekly);
+      server.send(500, "text/plain", "No se pudo guardar el horario");
+      return;
+    }
+  }
+  server.send(200, "text/plain", "Horario guardado");
 }
 
 void setMode()
@@ -1229,10 +1361,11 @@ void handleStatus() {
 #endif
   json += F(",\"timer_supported\":");
   json += USE_ONOFF_SWITCH ? "false" : "true";
+  const unsigned long nextTimer = timerRemainingMs();
   json += F(",\"timer_action\":\"");
   json += timerAction == TIMER_ON ? "on" : (timerAction == TIMER_OFF ? "off" : "none");
   json += F("\",\"timer_seconds\":");
-  json += String((timerRemainingMs() + 999UL) / 1000UL);
+  json += String((nextTimer + 999UL) / 1000UL);
   json += F(",\"clock\":\"");
   json += date;
   json += F("\",\"outputs\":{\"compressor\":");

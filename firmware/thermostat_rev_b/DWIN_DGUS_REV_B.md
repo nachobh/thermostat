@@ -47,8 +47,7 @@ El reposo y las diapositivas se activan al compilar con
 
 Los VP `0x1008`–`0x100B` se actualizan desde el NodeMCU. Para editar los
 ajustes o programar el temporizador, usa la web del termostato. Los dos
-ajustes se conservan al reiniciar. El temporizador se cancela al reiniciar
-o al enviar una orden manual de encendido o apagado.
+ajustes se conservan al reiniciar. Las tareas puntuales se borran al reiniciar.
 
 ## Teclas (Basic Touch → «Return Key Code»)
 

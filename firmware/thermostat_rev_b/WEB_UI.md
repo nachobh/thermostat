@@ -61,7 +61,7 @@ confianza, sin publicar el puerto 80 en Internet.
 - `POST /api/timer` admite `action=on` o `action=off` con `minutes`
   (1–1440), y `action=cancel` para cancelar. La web pide confirmación
   al programar un encendido. El temporizador se borra al reiniciar o
-  al dar una orden manual de encendido o apagado.
+  al eliminar la tarea.
 - Los parámetros de estas peticiones POST se envían como
   `application/x-www-form-urlencoded`.
 
@@ -75,3 +75,14 @@ la Rev C. Usa la IP si falla mDNS y conserva acceso al USB para recuperación.
 Al comenzar la actualización se apagan los relés. La espera se reinicia si la
 transferencia falla o el equipo reinicia. Haz la primera prueba con J20 libre.
 OTA actualiza el NodeMCU. La DWIN se actualiza por microSD.
+
+## Tareas programadas
+
+La web admite ocho tareas puntuales de encendido o apagado entre 1 y 1440
+minutos. Añadir otra tarea o cambiar el encendido conserva la cola. Cancela
+una con `action=cancel&id=ID` o todas si omites el ID. Se borran al reiniciar.
+El horario semanal guarda en flash una acción por día y hora. Usa la hora local
+del RTC o NTP, espera al siguiente cambio de hora tras sincronizar y omite las
+horas no observadas y la hora repetida de otoño durante funcionamiento continuo.
+`GET /api/schedule` lista ambas programaciones. `POST /api/schedule` acepta
+`day` (0 domingo), `hour` (0–23) y `action` (0 borrar, 1 apagar, 2 encender).
