@@ -29,6 +29,21 @@ sensor reading sets `sensor_ok` to false and reports null temperature
 and humidity. `mode` reports the request and `outputs` reports the
 commanded relay states, which can differ during a protection wait.
 
+## DWIN display
+
+`POST /api/display/settings` accepts `clock_delay_minutes` and
+`screen_off_minutes`, each from 0 to 1440. Zero disables that automatic
+transition. When both are enabled, screen-off must be later than the clock
+page. Defaults are one minute to show the clock and never to turn off the
+backlight. Values persist in emulated EEPROM.
+
+`POST /api/display` accepts `action=clock`, `home`, `off` or `on`. `clock` and
+`home` switch directly to DWIN pages 02 and 00. `off` and `on` control the
+backlight through DGUS system variables. DWIN's native touch wake is used in
+standby: the first touch only restores the backlight, and the next touch event
+returns to the main page. The API reports the requested state because the
+backlight command has no UART acknowledgement from the panel.
+
 ## Firmware updates over Wi-Fi
 
 Set a unique `OTA_PASSWORD` in local `Secrets.h` and upload once by USB if the current

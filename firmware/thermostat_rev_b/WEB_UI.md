@@ -16,6 +16,8 @@ actualiza el estado cada tres segundos.
 - Ventilador manual activado o devuelto a control automático sin modificar el
   modo térmico.
 - Lecturas de temperatura, humedad, hora, espera anticiclo y salidas reales.
+- Pantalla DWIN: mostrar/ocultar el reloj, apagar/encender la retroiluminación
+  y configurar sus tiempos de inactividad.
 
 Las órdenes de la interfaz usan los endpoints existentes `/temp`, `/power` y
 `/fan`, más `POST /api/mode`. Los endpoints antiguos `/hot`, `/cold`, `/heating`,
@@ -64,6 +66,22 @@ confianza, sin publicar el puerto 80 en Internet.
   al eliminar la tarea.
 - Los parámetros de estas peticiones POST se envían como
   `application/x-www-form-urlencoded`.
+
+## Pantalla DWIN
+
+`POST /api/display/settings` acepta `clock_delay_minutes` y
+`screen_off_minutes`, ambos entre 0 y 1440. El valor 0 desactiva ese cambio
+automático. Si ambos tiempos están activados, el apagado debe ser posterior al
+cambio al reloj. Por defecto, el reloj aparece tras un minuto y la pantalla no
+se apaga automáticamente. Los valores se guardan en la EEPROM emulada.
+
+`POST /api/display` acepta `action=clock`, `home`, `off` o `on`. `clock` y
+`home` cambian directamente a las páginas DWIN 02 y 00; `off` y `on` controlan
+la retroiluminación mediante las variables de sistema DGUS. La pantalla en
+reposo usa el despertar táctil nativo de DWIN: el primer toque solo enciende la
+retroiluminación y el siguiente evento táctil vuelve a la página principal.
+El firmware informa el estado solicitado, ya que el comando de retroiluminación
+no confirma por UART que el panel lo haya aplicado.
 
 ## Actualizaciones por Wi-Fi
 

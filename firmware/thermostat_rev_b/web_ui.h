@@ -37,6 +37,22 @@ const char THERMOSTAT_WEB_UI[] PROGMEM = R"THERMOSTAT(<!doctype html>
         <div class="settingsactions"><button id="savesettings" class="pill" type="submit" disabled>Guardar ajustes</button></div>
       </form>
     </section>
+    <section class="card" aria-label="Pantalla DWIN">
+      <div class="sectionhead"><h2>Pantalla DWIN</h2></div>
+      <p id="displaystatus" class="sub">—</p>
+      <div class="settingsactions">
+        <button id="showclock" class="pill" type="button">Mostrar reloj</button>
+        <button id="hideclock" class="pill" type="button">Ocultar reloj</button>
+        <button id="screenoff" class="pill" type="button">Apagar pantalla</button>
+        <button id="screenon" class="pill" type="button">Encender pantalla</button>
+      </div>
+      <form id="displayform" class="settingsform">
+        <label>Retraso para mostrar el reloj (min; 0 = nunca)<input id="clockdelay" type="number" min="0" max="1440" step="1" required></label>
+        <label>Retraso para apagar la retroiluminación (min; 0 = nunca)<input id="screenoffdelay" type="number" min="0" max="1440" step="1" required></label>
+        <div class="settingsactions"><button id="savedisplay" class="pill" type="submit" disabled>Guardar tiempos</button></div>
+      </form>
+      <p class="sub">El primer toque después de apagar la retroiluminación solo la despierta. El siguiente toque vuelve a la pantalla principal.</p>
+    </section>
     <section class="card">
       <h2>Calibración de temperatura</h2>
       <p id="rawroom">—</p>
@@ -73,7 +89,7 @@ const char THERMOSTAT_WEB_UI[] PROGMEM = R"THERMOSTAT(<!doctype html>
 <dialog id="confirm"><h2>Confirmar activación</h2><p id="confirmtext"></p><div class="dialogactions"><button id="cancel" type="button">Cancelar</button><button id="accept" class="accept" type="button">Activar</button></div></dialog>
 <script>
 (()=>{'use strict';
-const $=id=>document.getElementById(id),state={data:null,busy:false,timer:0,pending:null,settingsDirty:false};
+const $=id=>document.getElementById(id),state={data:null,busy:false,timer:0,pending:null,settingsDirty:false,displaySettingsDirty:false};
 const modeNames={auto:'Automático',auto_heat:'AUTO calor',auto_cool:'AUTO frío',heat:'Calor',cool:'Frío',fan:'Solo ventilación'};
 function toast(message,error=false){const el=$('toast');el.textContent=message;el.classList.toggle('error',error);el.hidden=false;clearTimeout(state.timer);state.timer=setTimeout(()=>el.hidden=true,4500)}
 function clockText(value){if(!value)return 'Sin sincronizar';const match=value.match(/(\d\d:\d\d):\d\d$/);return match?match[1]:value}
@@ -87,6 +103,10 @@ function renderSettings(s){
     $('margin').value=(s.margin_tenths/10).toFixed(1);
   }
   $('savesettings').disabled=state.busy;
+  if(!state.displaySettingsDirty){$('clockdelay').value=s.clock_delay_minutes;$('screenoffdelay').value=s.screen_off_minutes}
+  $('savedisplay').disabled=state.busy;
+  $('displaystatus').textContent=s.display_asleep?'Retroiluminación apagada (estado solicitado)':'Retroiluminación encendida (estado solicitado)';
+  $('showclock').disabled=state.busy;$('hideclock').disabled=state.busy;$('screenoff').disabled=state.busy;$('screenon').disabled=state.busy;
   $('timersection').hidden=!s.timer_supported;
   const running=s.timer_action==='on'||s.timer_action==='off';
   const minutes=Math.floor(s.timer_seconds/60);
@@ -126,6 +146,20 @@ $('settingsform').onsubmit=async e=>{
     if(state.data)renderSettings(state.data);
   }
 };
+$('displayform').oninput=()=>{state.displaySettingsDirty=true};
+$('displayform').onsubmit=async e=>{
+  e.preventDefault();
+  const clock=$('clockdelay').value,off=$('screenoffdelay').value;
+  if(off!=='0'&&clock!=='0'&&Number(off)<=Number(clock)){toast('El apagado debe ser posterior al cambio al reloj',true);return}
+  if(await command('/api/display/settings?clock_delay_minutes='+clock+'&screen_off_minutes='+off,'Tiempos de pantalla guardados','POST')){
+    state.displaySettingsDirty=false;
+    if(state.data)renderSettings(state.data);
+  }
+};
+$('showclock').onclick=()=>command('/api/display?action=clock','Orden de mostrar reloj enviada','POST');
+$('hideclock').onclick=()=>command('/api/display?action=home','Orden de ocultar reloj enviada','POST');
+$('screenoff').onclick=()=>command('/api/display?action=off','Orden de apagar retroiluminación enviada','POST');
+$('screenon').onclick=()=>command('/api/display?action=on','Orden de encender pantalla enviada','POST');
 $('timerform').onsubmit=e=>{
   e.preventDefault();
   const action=$('timeraction').value,minutes=$('timerminutes').value;

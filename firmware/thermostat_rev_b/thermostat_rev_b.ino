@@ -122,7 +122,7 @@ constexpr size_t SENSOR_SAMPLE_COUNT = 30;
 #define DWIN_RX_DIAGNOSTIC 0
 #endif
 #ifndef DWIN_IDLE_PAGES
-#define DWIN_IDLE_PAGES 0  // activar cuando DGUS tenga las paginas 02-09
+#define DWIN_IDLE_PAGES 1  // paginas 02-09 disponibles en DGUS Rev C
 #endif
 constexpr uint16_t VP_ROOM_TEMP = 0x1000;   // int16, decimas de grado
 constexpr uint16_t VP_HUMIDITY = 0x1001;    // int16, decimas de %
@@ -173,7 +173,6 @@ enum DwinKey : uint16_t {
 #define DWIN_FORCE_POPUP 0
 #endif
 constexpr uint16_t PAGE_FORCE_CONFIRM = 10;
-constexpr unsigned long DISPLAY_IDLE_MS = 60000UL;
 constexpr unsigned long DISPLAY_SLIDE_MS = 10000UL;
 constexpr uint16_t PAGE_HOME = 0;
 constexpr uint16_t PAGE_IDLE = 2;
@@ -182,7 +181,13 @@ constexpr uint16_t PAGE_SLIDE_LAST = 9;
 uint16_t idlePage = PAGE_HOME;
 unsigned long lastTouchMs = 0;
 unsigned long lastPageChangeMs = 0;
+bool displayAsleep = false;
 #endif
+constexpr uint16_t DEFAULT_CLOCK_DELAY_MINUTES = 1;
+constexpr uint16_t DEFAULT_SCREEN_OFF_MINUTES = 0;
+constexpr uint16_t MAX_DISPLAY_DELAY_MINUTES = 1440;
+uint16_t clockDelayMinutes = DEFAULT_CLOCK_DELAY_MINUTES;
+uint16_t screenOffDelayMinutes = DEFAULT_SCREEN_OFF_MINUTES;
 
 boolean compressorOn;
 boolean heatingOn;
@@ -287,6 +292,13 @@ constexpr int SETTINGS_OFFSET = sizeof(StoredSetpoint);
 
 constexpr size_t CALIBRATION_OFFSET = SETTINGS_OFFSET + sizeof(StoredSettings) + sizeof(WeeklySchedule);
 constexpr size_t AUTO_SEASON_OFFSET = CALIBRATION_OFFSET + sizeof(TemperatureCalibration);
+struct StoredDisplaySettings {
+  uint32_t magic;
+  uint16_t clockDelayMinutes;
+  uint16_t screenOffDelayMinutes;
+};
+constexpr uint32_t DISPLAY_SETTINGS_MAGIC = 0x44535031;  // "DSP1"
+constexpr size_t DISPLAY_SETTINGS_OFFSET = AUTO_SEASON_OFFSET + 1;
 
 void setup() {
   // Fijar el latch antes de habilitar las salidas reduce pulsos durante el boot.
@@ -339,6 +351,8 @@ void setup() {
   server.on("/api/mode", HTTP_POST, setMode);
   server.on("/api/force-start", HTTP_POST, forceStartHttp);
   server.on("/api/settings", HTTP_POST, setSettings);
+  server.on("/api/display/settings", HTTP_POST, setDisplaySettings);
+  server.on("/api/display", HTTP_POST, setDisplayControl);
   server.on("/api/calibration", HTTP_POST, setCalibration);
   server.on("/api/timer", HTTP_POST, setTimer);
   server.on("/api/schedule", HTTP_GET, getSchedule);
@@ -363,6 +377,9 @@ void setup() {
 
   // Conserva la espera de 300 s tras cada arranque antes de energizar las salidas.
   lastThermalChangeMs = millis();
+#if DWIN_IDLE_PAGES
+  lastTouchMs = millis();
+#endif
 }
 
 boolean readControlOff(void) {
@@ -450,12 +467,49 @@ void showDwinPage(uint16_t page) {
   lastPageChangeMs = millis();
 }
 
+void dwinSetTouchBacklightWake(bool enabled) {
+  // Mantiene auto-upload, sonido y giro 180° de CFG[0x05]=0x3A;
+  // el bit 2 habilita el despertar de retroiluminación por el primer toque.
+  const uint8_t frame[] = {0x5A, 0xA5, 0x07, 0x82, 0x00, 0x80,
+                           0x5A, 0x00, 0x00, uint8_t(enabled ? 0x3E : 0x3A)};
+  dwin.write(frame, sizeof(frame));
+}
+
+void dwinSetBacklightStandbyProfile(void) {
+  // Luminosidad normal 100, standby 0; máximo intervalo como respaldo.
+  const uint8_t frame[] = {0x5A, 0xA5, 0x07, 0x82, 0x00, 0x82,
+                           0x64, 0x00, 0xFF, 0xFF};
+  dwin.write(frame, sizeof(frame));
+}
+
+void turnDisplayOff(void) {
+  if (displayAsleep) return;
+  dwinSetBacklightStandbyProfile();
+  dwinSetTouchBacklightWake(true);
+  dwinWriteWord(0x0082, 0);
+  displayAsleep = true;
+}
+
+void turnDisplayOn(bool showHome) {
+  dwinSetTouchBacklightWake(false);
+  // 0x0082 usa el byte alto para luminosidad activa y el bajo para standby.
+  dwinWriteWord(0x0082, 0x6400);
+  displayAsleep = false;
+  lastTouchMs = millis();
+  if (showHome) showDwinPage(PAGE_HOME);
+}
+
 void updateIdleDisplay(void) {
   const unsigned long now = millis();
+  if (displayAsleep) return;
   if (idlePage == PAGE_FORCE_CONFIRM && now - lastPageChangeMs >= 15000UL) {
     lastTouchMs = now;
     showDwinPage(PAGE_HOME);
-  } else if (idlePage == PAGE_HOME && now - lastTouchMs >= DISPLAY_IDLE_MS) {
+  } else if (screenOffDelayMinutes > 0 &&
+             now - lastTouchMs >= (unsigned long)screenOffDelayMinutes * MINUTE_MS) {
+    turnDisplayOff();
+  } else if (idlePage == PAGE_HOME && clockDelayMinutes > 0 &&
+             now - lastTouchMs >= (unsigned long)clockDelayMinutes * MINUTE_MS) {
     showDwinPage(PAGE_IDLE);
   } else if (idlePage >= PAGE_SLIDE_FIRST && idlePage <= PAGE_SLIDE_LAST && now - lastPageChangeMs >= DISPLAY_SLIDE_MS) {
     showDwinPage(idlePage == PAGE_SLIDE_LAST ? PAGE_SLIDE_FIRST : idlePage + 1);
@@ -590,6 +644,12 @@ void setPowerOn(boolean on) {
 void handleDwinKey(uint16_t key) {
 #if DWIN_IDLE_PAGES
   lastTouchMs = millis();
+  if (displayAsleep) {
+    // El primer toque tras apagar la luz lo consume DGUS para despertarla.
+    // El siguiente evento táctil vuelve a la página principal sin accionar una carga.
+    turnDisplayOn(true);
+    return;
+  }
 #if DWIN_FORCE_POPUP
   if (idlePage == PAGE_FORCE_CONFIRM) {
     if (key == KEY_FORCE_CONFIRM) {
@@ -706,7 +766,7 @@ void changeSetpoint(double requested) {
 }
 
 void loadSetpoint(void) {
-  EEPROM.begin(AUTO_SEASON_OFFSET + 1);
+  EEPROM.begin(DISPLAY_SETTINGS_OFFSET + sizeof(StoredDisplaySettings));
   const uint8_t storedSeason = EEPROM.read(AUTO_SEASON_OFFSET);
   if (storedSeason <= AUTO_COOL_ONLY) autoSeason = static_cast<AutoSeason>(storedSeason);
   TemperatureCalibration calibration;
@@ -738,6 +798,16 @@ void loadSetpoint(void) {
       settings.marginTenths >= MIN_MARGIN_TENTHS && settings.marginTenths <= MAX_MARGIN_TENTHS) {
     protectionMinutes = settings.protectionMinutes;
     marginTenths = settings.marginTenths;
+  }
+  StoredDisplaySettings displaySettings;
+  EEPROM.get(DISPLAY_SETTINGS_OFFSET, displaySettings);
+  if (displaySettings.magic == DISPLAY_SETTINGS_MAGIC &&
+      displaySettings.clockDelayMinutes <= MAX_DISPLAY_DELAY_MINUTES &&
+      displaySettings.screenOffDelayMinutes <= MAX_DISPLAY_DELAY_MINUTES &&
+      !(displaySettings.clockDelayMinutes > 0 && displaySettings.screenOffDelayMinutes > 0 &&
+        displaySettings.screenOffDelayMinutes <= displaySettings.clockDelayMinutes)) {
+    clockDelayMinutes = displaySettings.clockDelayMinutes;
+    screenOffDelayMinutes = displaySettings.screenOffDelayMinutes;
   }
 }
 
@@ -884,6 +954,52 @@ void setSettings(void) {
     marginTenths = margin;
   }
   server.send(200, "text/plain", "Ajustes guardados");
+}
+
+void setDisplaySettings(void) {
+  uint16_t clockMinutes, offMinutes;
+  if (!readIntegerArg("clock_delay_minutes", 0, MAX_DISPLAY_DELAY_MINUTES, clockMinutes) ||
+      !readIntegerArg("screen_off_minutes", 0, MAX_DISPLAY_DELAY_MINUTES, offMinutes)) {
+    server.send(400, "text/plain", "Los retrasos deben estar entre 0 y 1440 minutos");
+    return;
+  }
+  if (clockMinutes > 0 && offMinutes > 0 && offMinutes <= clockMinutes) {
+    server.send(400, "text/plain", "El apagado debe ser posterior al reloj");
+    return;
+  }
+  const StoredDisplaySettings next = {DISPLAY_SETTINGS_MAGIC, clockMinutes, offMinutes};
+  const StoredDisplaySettings previous = {DISPLAY_SETTINGS_MAGIC, clockDelayMinutes, screenOffDelayMinutes};
+  EEPROM.put(DISPLAY_SETTINGS_OFFSET, next);
+  if (!EEPROM.commit()) {
+    EEPROM.put(DISPLAY_SETTINGS_OFFSET, previous);
+    server.send(500, "text/plain", "No se pudieron guardar los tiempos de pantalla");
+    return;
+  }
+  clockDelayMinutes = clockMinutes;
+  screenOffDelayMinutes = offMinutes;
+  server.send(200, "text/plain", "Tiempos de pantalla guardados");
+}
+
+void setDisplayControl(void) {
+#if DWIN_IDLE_PAGES
+  const String action = server.arg("action");
+  if (action == "clock") {
+    turnDisplayOn(false);
+    showDwinPage(PAGE_IDLE);
+  } else if (action == "home") {
+    turnDisplayOn(true);
+  } else if (action == "off") {
+    turnDisplayOff();
+  } else if (action == "on") {
+    turnDisplayOn(true);
+  } else {
+    server.send(400, "text/plain", "Acción de pantalla no válida");
+    return;
+  }
+  server.send(200, "text/plain", "Orden de pantalla enviada");
+#else
+  server.send(503, "text/plain", "Control de páginas DWIN desactivado en la compilación");
+#endif
 }
 
 void setCalibration() {
@@ -1581,6 +1697,16 @@ void handleStatus() {
   json += String(protectionMinutes);
   json += F(",\"margin_tenths\":");
   json += String(marginTenths);
+  json += F(",\"clock_delay_minutes\":");
+  json += String(clockDelayMinutes);
+  json += F(",\"screen_off_minutes\":");
+  json += String(screenOffDelayMinutes);
+  json += F(",\"display_asleep\":");
+#if DWIN_IDLE_PAGES
+  json += displayAsleep ? "true" : "false";
+#else
+  json += "false";
+#endif
   json += F(",\"eberle_7007\":");
   json += EBERLE_7007 ? "true" : "false";
   json += F(",\"dwin_rx_bytes\":");
